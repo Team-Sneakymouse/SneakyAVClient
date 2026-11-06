@@ -26,6 +26,8 @@ dependencies {
 	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
 	// Pure-Java Opus encoder for karaoke vocals, bundled in the jar
 	include(implementation("org.concentus:Concentus:${project.concentus_version}"))
+	// Pure-Java Ogg Vorbis decoding (LGPL), the same decoder the server uses, bundled in the jar
+	include(implementation("org.jcraft:jorbis:0.0.17"))
 
 	testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"

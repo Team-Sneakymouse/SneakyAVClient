@@ -1,18 +1,19 @@
 package com.sneakysoundclient;
 
-import org.lwjgl.stb.STBVorbis;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
-import org.lwjgl.system.libc.LibCStdlib;
+import com.jcraft.jogg.Packet;
+import com.jcraft.jogg.Page;
+import com.jcraft.jogg.StreamState;
+import com.jcraft.jogg.SyncState;
+import com.jcraft.jorbis.Block;
+import com.jcraft.jorbis.Comment;
+import com.jcraft.jorbis.DspState;
+import com.jcraft.jorbis.Info;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.IntBuffer;
-import java.nio.ShortBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -27,23 +28,94 @@ public final class AudioDecoder {
         return name.toLowerCase(java.util.Locale.ROOT).endsWith(".wav") ? decodeWav(bytes) : decodeOgg(bytes);
     }
 
+    /**
+     * Ogg Vorbis through JOrbis, the same pure-Java decoder the server uses. Not stb_vorbis: Minecraft's LWJGL allocates
+     * its output on a different heap than LibCStdlib.free releases, which corrupted the native heap and crashed the game.
+     */
     private static short[] decodeOgg(byte[] bytes) throws IOException {
-        ByteBuffer mem = MemoryUtil.memAlloc(bytes.length);
-        try (MemoryStack stack = MemoryStack.stackPush()) {
-            mem.put(bytes).flip();
-            IntBuffer channels = stack.mallocInt(1);
-            IntBuffer rate = stack.mallocInt(1);
-            ShortBuffer pcm = STBVorbis.stb_vorbis_decode_memory(mem, channels, rate);
-            if (pcm == null) throw new IOException("stb_vorbis could not decode the file");
-            try {
-                short[] interleaved = new short[pcm.remaining()];
-                pcm.get(interleaved);
-                return toMono48k(interleaved, channels.get(0), rate.get(0));
-            } finally {
-                LibCStdlib.free(pcm);
+        SyncState sync = new SyncState();
+        sync.init();
+        StreamState stream = new StreamState();
+        Page page = new Page();
+        Packet packet = new Packet();
+        Info info = new Info();
+        info.init();
+        Comment comment = new Comment();
+        comment.init();
+        DspState dsp = new DspState();
+        Block block = new Block(dsp);
+        int[] read = {0};
+        java.util.function.BooleanSupplier more = () -> {
+            if (read[0] >= bytes.length) return false;
+            int n = Math.min(4096, bytes.length - read[0]);
+            int at = sync.buffer(n);
+            System.arraycopy(bytes, read[0], sync.data, at, n);
+            sync.wrote(n);
+            read[0] += n;
+            return true;
+        };
+        try {
+            if (!more.getAsBoolean() || sync.pageout(page) != 1) throw new IOException("not an Ogg file");
+            stream.init(page.serialno());
+            if (stream.pagein(page) < 0 || stream.packetout(packet) != 1) throw new IOException("broken Ogg header");
+            if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
+            int headers = 1;
+            while (headers < 3) {
+                int result = sync.pageout(page);
+                if (result == 0) {
+                    if (!more.getAsBoolean()) throw new IOException("Ogg file ends inside its headers");
+                } else if (result == 1) {
+                    stream.pagein(page);
+                    while (headers < 3) {
+                        int r = stream.packetout(packet);
+                        if (r == 0) break;
+                        if (r < 0 || info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
+                        headers++;
+                    }
+                }
             }
+            int channels = info.channels;
+            if (channels < 1 || info.rate < 1) throw new IOException("broken Vorbis header");
+            dsp.synthesis_init(info);
+            block.init(dsp);
+            short[] out = new short[1 << 16];
+            int size = 0;
+            float[][][] pcm = new float[1][][];
+            int[] index = new int[channels];
+            boolean ended = false;
+            while (!ended) {
+                int result = sync.pageout(page);
+                if (result == 0) {
+                    if (!more.getAsBoolean()) ended = true;
+                } else if (result == 1) {
+                    stream.pagein(page);
+                    while (true) {
+                        int r = stream.packetout(packet);
+                        if (r == 0) break;
+                        if (r < 0) continue; // a gap in the data: carry on from the next good packet
+                        if (block.synthesis(packet) == 0) dsp.synthesis_blockin(block);
+                        int samples;
+                        while ((samples = dsp.synthesis_pcmout(pcm, index)) > 0) {
+                            if (size + samples > out.length) out = java.util.Arrays.copyOf(out, Math.max(out.length * 2, size + samples));
+                            for (int i = 0; i < samples; i++) {
+                                float mixed = 0;
+                                for (int c = 0; c < channels; c++) mixed += pcm[0][c][index[c] + i];
+                                out[size++] = (short) Math.max(-32768, Math.min(32767, (int) (mixed / channels * 32767f)));
+                            }
+                            dsp.synthesis_read(samples);
+                        }
+                    }
+                    if (page.eos() != 0) ended = true;
+                }
+            }
+            if (size == 0) throw new IOException("Ogg file has no audio");
+            return toMono48k(java.util.Arrays.copyOf(out, size), 1, info.rate);
         } finally {
-            MemoryUtil.memFree(mem);
+            stream.clear();
+            block.clear();
+            dsp.clear();
+            info.clear();
+            sync.clear();
         }
     }
 
