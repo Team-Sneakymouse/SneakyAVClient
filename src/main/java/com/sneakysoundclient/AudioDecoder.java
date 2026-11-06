@@ -75,18 +75,7 @@ public final class AudioDecoder {
             mono[f] = (float) sum / channels;
         }
         if (rate == RATE) return toShorts(mono);
-        // TODO: linear interpolation aliases when downsampling; swap for a windowed-sinc resampler.
-        int outFrames = (int) ((long) frames * RATE / rate);
-        float[] out = new float[outFrames];
-        double step = (double) rate / RATE;
-        for (int i = 0; i < outFrames; i++) {
-            double src = i * step;
-            int a = (int) src;
-            int b = Math.min(a + 1, frames - 1);
-            double t = src - a;
-            out[i] = (float) (mono[a] * (1 - t) + mono[b] * t);
-        }
-        return toShorts(out);
+        return toShorts(new Resampler(rate, RATE).process(mono));
     }
 
     private static short[] toShorts(float[] in) {

@@ -18,7 +18,7 @@ What it does:
 
 Simple Voice Chat is optional: without it the mod still caches files, but playback and karaoke are off.
 
-Config: `config/sneakysoundclient.properties`, `karaoke-latency-ms` (default 120): your audio output latency.
+Config: `config/sneakysoundclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
 
 ## Build
 

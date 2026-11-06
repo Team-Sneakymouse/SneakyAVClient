@@ -11,6 +11,7 @@ public final class Playback implements Runnable {
 
     public static final int FRAME = 960;
     private static final long LATE_NANOS = 60_000_000L; // further behind than this: skip ahead
+    private static final long LEAD_NANOS = 40_000_000L; // frames are handed to voice chat this early
     private static final Map<Long, Playback> ACTIVE = new ConcurrentHashMap<>();
 
     final long playId;
@@ -89,7 +90,10 @@ public final class Playback implements Runnable {
                     next = positionAt(now); // late: skip ahead, never drift
                     continue;
                 }
-                if (due > now) LockSupport.parkNanos(due - now);
+                // Hand frames over a little early: if voice chat's queue ever runs dry it inserts 100 ms of silence
+                // and this play stays that much later for good. The lead is a constant delay, covered by
+                // karaoke-latency-ms.
+                if (due - LEAD_NANOS > now) LockSupport.parkNanos(due - LEAD_NANOS - now);
                 if (stopped) break;
                 for (int i = 0; i < FRAME; i++) {
                     long s = next + i;
