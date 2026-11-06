@@ -33,6 +33,9 @@ public final class SneakySoundClient implements ClientModInitializer {
 
     private static volatile boolean welcomed;
     private static int fastPings;
+    private static final int HELLO_TRIES = 30;
+    private static int helloTries;
+    private static long nextHelloNanos;
     private static long nextPingNanos;
 
     @Override
@@ -47,12 +50,8 @@ public final class SneakySoundClient implements ClientModInitializer {
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             welcomed = false;
             CLOCK.reset();
-            String version = FabricLoader.getInstance().getModContainer(MOD_ID)
-                    .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
-            send(HELLO, out -> {
-                out.writeInt(PROTOCOL);
-                out.writeUTF(version);
-            });
+            helloTries = HELLO_TRIES;
+            nextHelloNanos = 0;
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             welcomed = false;
@@ -61,10 +60,20 @@ public final class SneakySoundClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> tickPing());
     }
 
-    /** PING every 2 s, plus 5 quick ones (100 ms apart) right after WELCOME. */
+    /**
+     * HELLO every second until WELCOME arrives: a Paper server drops what it sends on a channel before the client has
+     * registered it, which can be just after joining. Then PING every 2 s, plus 5 quick ones (100 ms apart) after WELCOME.
+     */
     private static void tickPing() {
-        if (!welcomed) return;
         long now = System.nanoTime();
+        if (!welcomed) {
+            if (helloTries > 0 && now >= nextHelloNanos) {
+                helloTries--;
+                nextHelloNanos = now + 1_000_000_000L;
+                sendHello();
+            }
+            return;
+        }
         if (now < nextPingNanos) return;
         send(PING, out -> out.writeLong(System.nanoTime()));
         if (fastPings > 0) {
@@ -75,12 +84,22 @@ public final class SneakySoundClient implements ClientModInitializer {
         }
     }
 
+    private static void sendHello() {
+        String version = FabricLoader.getInstance().getModContainer(MOD_ID)
+                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
+        send(HELLO, out -> {
+            out.writeInt(PROTOCOL);
+            out.writeUTF(version);
+        });
+    }
+
     private static void receive(byte[] data) {
         if (data.length == 0) return;
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
             switch (in.readUnsignedByte()) {
                 case WELCOME -> {
                     int protocol = in.readInt();
+                    if (welcomed) return; // a repeat, after the channel was registered
                     LOGGER.info("SneakySendSound server says WELCOME (protocol {})", protocol);
                     welcomed = true;
                     fastPings = 5;

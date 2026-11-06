@@ -73,10 +73,18 @@ public final class Playback implements Runnable {
         try {
             // Wait for the file (PLAY may arrive before the last CHUNK) and for a clock sample.
             Path file;
+            long waitStart = System.nanoTime();
+            boolean warned = false;
             while ((file = SneakySoundClient.cache.file(hash)) == null || !SneakySoundClient.CLOCK.isSynced()) {
                 if (stopped) return;
+                if (!warned && System.nanoTime() - waitStart > 5_000_000_000L) {
+                    warned = true;
+                    SneakySoundClient.LOGGER.warn("Play {} still waiting after 5 s: file {}, clock {}", playId,
+                            file == null ? "not here yet" : "ready", SneakySoundClient.CLOCK.isSynced() ? "synced" : "not synced");
+                }
                 LockSupport.parkNanos(50_000_000L);
             }
+            SneakySoundClient.LOGGER.info("Playing {} from sample {}{}", file.getFileName(), fromSample, karaoke ? " (karaoke)" : "");
             short[] pcm = AudioDecoder.decode(file);
             Consumer<short[]> channel = VoiceOutput.get().openChannel();
             Clock clock = SneakySoundClient.CLOCK;
