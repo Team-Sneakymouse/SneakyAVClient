@@ -1,0 +1,46 @@
+package com.sneakysoundclient;
+
+/** Offset from our System.nanoTime() to the server's, from the lowest-RTT of the last 10 PING/PONG samples. */
+public final class Clock {
+
+    private static final int WINDOW = 10;
+
+    private final long[] rtts = new long[WINDOW];
+    private final long[] offsets = new long[WINDOW];
+    private int count;
+    private int next;
+    private volatile long offset;
+    private volatile boolean synced;
+
+    public synchronized void onPong(long clientNanos, long serverNanos) {
+        long now = System.nanoTime();
+        long rtt = now - clientNanos;
+        if (rtt < 0) return;
+        rtts[next] = rtt;
+        offsets[next] = serverNanos - (clientNanos + now) / 2;
+        next = (next + 1) % WINDOW;
+        count = Math.min(count + 1, WINDOW);
+        int best = 0;
+        for (int i = 1; i < count; i++) {
+            if (rtts[i] < rtts[best]) best = i;
+        }
+        offset = offsets[best];
+        synced = true;
+    }
+
+    public synchronized void reset() {
+        count = 0;
+        next = 0;
+        offset = 0;
+        synced = false;
+    }
+
+    public boolean isSynced() {
+        return synced;
+    }
+
+    /** Current server System.nanoTime(). */
+    public long serverNow() {
+        return System.nanoTime() + offset;
+    }
+}
