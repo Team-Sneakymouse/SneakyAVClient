@@ -38,7 +38,7 @@ public final class SneakySoundClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Config.load();
-        cache = new FileCache(FabricLoader.getInstance().getGameDir().resolve("sneakysendsound-cache"));
+        cache = new FileCache(FabricLoader.getInstance().getGameDir().resolve("sneakysendsound-cache"), new MusicFolders(Config.musicFolders));
 
         PayloadTypeRegistry.serverboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);

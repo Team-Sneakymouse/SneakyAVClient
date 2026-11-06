@@ -24,7 +24,7 @@ public final class AudioDecoder {
     public static short[] decode(Path file) throws IOException {
         byte[] bytes = Files.readAllBytes(file);
         String name = file.getFileName().toString();
-        return name.endsWith(".wav") ? decodeWav(bytes) : decodeOgg(bytes);
+        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".wav") ? decodeWav(bytes) : decodeOgg(bytes);
     }
 
     private static short[] decodeOgg(byte[] bytes) throws IOException {

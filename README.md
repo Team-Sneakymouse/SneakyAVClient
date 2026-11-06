@@ -20,6 +20,13 @@ Simple Voice Chat is optional: without it the mod still caches files, but playba
 
 Config: `config/sneakysoundclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
 
+Music folders: `config/sneakysoundclient-music-folders.txt`, one folder per line (created with instructions on first
+start). Before downloading a song, the mod looks there (and in subfolders) for a file with exactly the server's bytes:
+same size, same SHA-256. A match plays from where it is and is never downloaded or copied. Only files of the offered size
+are read, so a big library costs one folder walk, repeated at most once a minute when a song isn't found. The file must be
+the identical file the server has (for example, downloaded from the same place); the same song encoded differently won't
+match. The folders are never written to.
+
 ## Build
 
 Java 25:

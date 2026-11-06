@@ -17,6 +17,9 @@ import java.util.concurrent.Executors;
 public final class FileCache {
 
     private final Path dir;
+    private final MusicFolders folders;
+    /** Songs found in the player's music folders, played from where they are. */
+    private final Map<String, Path> found = new ConcurrentHashMap<>();
     private final Set<String> verified = ConcurrentHashMap.newKeySet();
     private final Map<String, String> extensions = new ConcurrentHashMap<>();
     private final Map<String, byte[][]> pending = new ConcurrentHashMap<>();
@@ -26,28 +29,37 @@ public final class FileCache {
         return t;
     });
 
-    public FileCache(Path dir) {
+    public FileCache(Path dir, MusicFolders folders) {
         this.dir = dir;
+        this.folders = folders;
     }
 
-    /** OFFER: answer HAVE if a verified copy exists, else WANT. */
+    /** OFFER: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
     public void offer(String hash, long size, String ext) {
         String safeHash = hash.toLowerCase();
         if (!safeHash.matches("[0-9a-f]{64}") || !ext.matches("[a-z0-9]{1,8}")) return;
         extensions.put(safeHash, ext);
         io.execute(() -> {
-            Path file = path(safeHash, ext);
-            boolean have = verified.contains(safeHash);
-            if (!have && Files.isRegularFile(file)) {
-                try {
-                    have = Files.size(file) == size && sha256(Files.readAllBytes(file)).equals(safeHash);
-                } catch (IOException e) {
-                    have = false;
-                }
-                if (have) verified.add(safeHash);
-            }
-            SneakySoundClient.sendHash(have ? SneakySoundClient.HAVE : SneakySoundClient.WANT, safeHash);
+            SneakySoundClient.sendHash(have(safeHash, size, ext) ? SneakySoundClient.HAVE : SneakySoundClient.WANT, safeHash);
         });
+    }
+
+    private boolean have(String hash, long size, String ext) {
+        if (verified.contains(hash)) return true;
+        Path file = path(hash, ext);
+        try {
+            if (Files.isRegularFile(file) && Files.size(file) == size && MusicFolders.sha256(file).equals(hash)) {
+                verified.add(hash);
+                return true;
+            }
+        } catch (IOException ignored) {
+        }
+        Path own = folders.find(hash, size);
+        if (own == null) return false;
+        SneakySoundClient.LOGGER.info("Playing {} from your music folder instead of downloading it", own);
+        found.put(hash, own);
+        verified.add(hash);
+        return true;
     }
 
     /** CHUNK: collect, and once all are in, verify and write the file. */
@@ -86,10 +98,13 @@ public final class FileCache {
         });
     }
 
-    /** The verified cached file, or null if it isn't here (yet). */
+    /** The verified file, in the cache or a music folder, or null if it isn't here (yet). */
     public Path file(String hash) {
+        if (!verified.contains(hash)) return null;
+        Path own = found.get(hash);
+        if (own != null) return own;
         String ext = extensions.get(hash);
-        return ext != null && verified.contains(hash) ? path(hash, ext) : null;
+        return ext != null ? path(hash, ext) : null;
     }
 
     private Path path(String hash, String ext) {
