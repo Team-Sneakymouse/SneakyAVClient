@@ -1,7 +1,7 @@
 # SneakySoundClient
 
 Optional Fabric client mod (Minecraft 26.2) for the SneakySendSound server plugin. Protocol:
-[`SneakySendSound/docs/companion-protocol.md`](../SneakySendSound/docs/companion-protocol.md) (channel
+[`SneakySendSound/docs/companion-protocol.md`](https://github.com/Team-Sneakymouse/SneakySendSound/blob/main/docs/companion-protocol.md) (channel
 `sneakysendsound:v1`, version 1).
 
 What it does:
@@ -10,7 +10,8 @@ What it does:
   the last 10).
 - Caches offered sound files in `<gameDir>/sneakysendsound-cache/<sha256>.<ext>` and only downloads (`WANT`) what it
   doesn't already have.
-- On `PLAY`, decodes the file (ogg via LWJGL stb_vorbis, wav via javax.sound), downmixes to 48 kHz mono and plays it
+- On `PLAY`, decodes the file (ogg via JOrbis, bundled; wav via javax.sound), downmixes to 48 kHz mono and plays it
+
   through a client-local Simple Voice Chat static channel (volume category `sendsound`), frame-locked to the server
   clock. Late starts skip ahead.
 - Karaoke: while a karaoke play runs, each mic frame from SVC's `ClientSoundEvent` is Opus-encoded (Concentus, bundled)
