@@ -10,7 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class HelloTest {
 
-    /** What every SneakySendSound version decodes (Messages.decodeClient type 0): type byte, int protocol, UTF version. */
+    /**
+     * What every SneakySendSound version decodes (Messages.decodeClient type 0): type byte, int protocol, UTF version;
+     * then the feature bits, which servers before them don't read.
+     */
     @Test
     void helloIsWhatOldAndNewServersDecode() throws IOException {
         byte[] bytes = SneakySoundClient.helloBytes("0.2.0");
@@ -18,6 +21,7 @@ class HelloTest {
             assertEquals(0, in.readUnsignedByte());
             assertEquals(1, in.readInt());
             assertEquals("0.2.0", in.readUTF());
+            assertEquals(SneakySoundClient.RESTARTS_DOWNLOADS | SneakySoundClient.HAVE_AFTER_DOWNLOAD, in.readInt());
             assertEquals(0, in.available());
         }
     }

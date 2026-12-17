@@ -24,6 +24,15 @@ public final class SneakySoundClient implements ClientModInitializer {
     public static final String MOD_ID = "sneakysoundclient";
     public static final Logger LOGGER = LoggerFactory.getLogger("SneakySoundClient");
     public static final int PROTOCOL = 1;
+    /**
+     * Sent after the version in HELLO (servers before these ignore the extra bytes): {@link #RESTARTS_DOWNLOADS} and
+     * {@link #HAVE_AFTER_DOWNLOAD}.
+     */
+    public static final int FEATURES = 3;
+    /** A download whose chunk count changes starts over, so the server may use any chunk size. */
+    public static final int RESTARTS_DOWNLOADS = 1;
+    /** HAVE is sent once a downloaded file is verified and stored, so the server knows it has arrived. */
+    public static final int HAVE_AFTER_DOWNLOAD = 2;
 
     // Serverbound types
     static final int HELLO = 0, PING = 1, WANT = 2, HAVE = 3, VOCAL = 4;
@@ -43,7 +52,8 @@ public final class SneakySoundClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Config.load();
-        cache = new FileCache(FabricLoader.getInstance().getGameDir().resolve("sneakysendsound-cache"), new MusicFolders(Config.musicFolders));
+        cache = new FileCache(FabricLoader.getInstance().getGameDir().resolve("sneakysendsound-cache"), new MusicFolders(Config.musicFolders),
+                hash -> sendHash(HAVE, hash));
 
         PayloadTypeRegistry.serverboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
@@ -112,6 +122,7 @@ public final class SneakySoundClient implements ClientModInitializer {
         return bytes(HELLO, out -> {
             out.writeInt(PROTOCOL);
             out.writeUTF(version);
+            out.writeInt(FEATURES);
         });
     }
 

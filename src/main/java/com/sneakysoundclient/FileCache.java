@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 /** <gameDir>/sneakysendsound-cache/<hash>.<ext>, with OFFER/CHUNK handling. All disk work runs on one IO thread. */
 public final class FileCache {
@@ -29,9 +30,13 @@ public final class FileCache {
         return t;
     });
 
-    public FileCache(Path dir, MusicFolders folders) {
+    /** Told the hash of each downloaded file once it's verified and stored (on the IO thread). */
+    private final Consumer<String> stored;
+
+    public FileCache(Path dir, MusicFolders folders, Consumer<String> stored) {
         this.dir = dir;
         this.folders = folders;
+        this.stored = stored;
     }
 
     /** OFFER: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
@@ -94,6 +99,7 @@ public final class FileCache {
                 Files.write(tmp, all);
                 Files.move(tmp, path(safeHash, ext), StandardCopyOption.REPLACE_EXISTING);
                 verified.add(safeHash);
+                stored.accept(safeHash);
             } catch (IOException e) {
                 SneakySoundClient.LOGGER.warn("Could not write {}: {}", safeHash, e.toString());
             }
