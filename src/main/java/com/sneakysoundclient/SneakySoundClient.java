@@ -53,7 +53,7 @@ public final class SneakySoundClient implements ClientModInitializer {
     public void onInitializeClient() {
         Config.load();
         cache = new FileCache(FabricLoader.getInstance().getGameDir().resolve("sneakysendsound-cache"), new MusicFolders(Config.musicFolders),
-                hash -> sendHash(HAVE, hash));
+                SneakySoundClient::sendHashOn);
 
         PayloadTypeRegistry.serverboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
@@ -140,14 +140,14 @@ public final class SneakySoundClient implements ClientModInitializer {
                     nextPingNanos = 0;
                 }
                 case PONG -> CLOCK.onPong(in.readLong(), in.readLong(), payload.receivedNanos());
-                case OFFER -> cache.offer(in.readUTF(), in.readLong(), in.readUTF());
+                case OFFER -> cache.offer(in.readUTF(), in.readLong(), in.readUTF(), Minecraft.getInstance().getConnection());
                 case CHUNK -> {
                     String hash = in.readUTF();
                     int index = in.readInt();
                     int count = in.readInt();
                     byte[] bytes = new byte[in.readInt()];
                     in.readFully(bytes);
-                    cache.chunk(hash, index, count, bytes);
+                    cache.chunk(hash, index, count, bytes, Minecraft.getInstance().getConnection());
                 }
                 case PLAY -> Playback.start(in.readLong(), in.readUTF(), in.readLong(), in.readLong(),
                         in.readFloat(), in.readBoolean());
@@ -187,7 +187,14 @@ public final class SneakySoundClient implements ClientModInitializer {
         return bytes.toByteArray();
     }
 
-    static void sendHash(int type, String hash) {
-        send(type, out -> out.writeUTF(hash));
+    /**
+     * HAVE or WANT, only on {@code connection}: an answer worked out on the IO thread must not reach the next server
+     * after a disconnect or a transfer.
+     */
+    static void sendHashOn(Object connection, int type, String hash) {
+        SoundPayload payload = new SoundPayload(bytes(type, out -> out.writeUTF(hash)));
+        Minecraft.getInstance().execute(() -> {
+            if (connection != null && Minecraft.getInstance().getConnection() == connection) ClientPlayNetworking.send(payload);
+        });
     }
 }

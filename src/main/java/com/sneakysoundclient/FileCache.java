@@ -12,7 +12,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
+
 
 /** <gameDir>/sneakysendsound-cache/<hash>.<ext>, with OFFER/CHUNK handling. All disk work runs on one IO thread. */
 public final class FileCache {
@@ -30,22 +30,26 @@ public final class FileCache {
         return t;
     });
 
-    /** Told the hash of each downloaded file once it's verified and stored (on the IO thread). */
-    private final Consumer<String> stored;
-
-    public FileCache(Path dir, MusicFolders folders, Consumer<String> stored) {
-        this.dir = dir;
-        this.folders = folders;
-        this.stored = stored;
+    /** Sends HAVE or WANT for a hash, on the connection the request came from (only if it's still the current one). */
+    public interface Reply {
+        void send(Object connection, int type, String hash);
     }
 
-    /** OFFER: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
-    public void offer(String hash, long size, String ext) {
+    private final Reply reply;
+
+    public FileCache(Path dir, MusicFolders folders, Reply reply) {
+        this.dir = dir;
+        this.folders = folders;
+        this.reply = reply;
+    }
+
+    /** OFFER on {@code connection}: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
+    public void offer(String hash, long size, String ext, Object connection) {
         String safeHash = hash.toLowerCase();
         if (!safeHash.matches("[0-9a-f]{64}") || !ext.matches("[a-z0-9]{1,8}")) return;
         extensions.put(safeHash, ext);
         io.execute(() -> {
-            SneakySoundClient.sendHash(have(safeHash, size, ext) ? SneakySoundClient.HAVE : SneakySoundClient.WANT, safeHash);
+            reply.send(connection, have(safeHash, size, ext) ? SneakySoundClient.HAVE : SneakySoundClient.WANT, safeHash);
         });
     }
 
@@ -69,12 +73,14 @@ public final class FileCache {
 
     /**
      * CHUNK: collect, and once all are in, verify and write the file. A chunk count that differs from the download in
-     * progress means a server that splits files differently is sending it again: start over with its chunks.
+     * progress means a server that splits files differently is sending it again: start over with its chunks. Once the
+     * file is stored, HAVE goes back on {@code connection}, the one the last chunk came on.
      */
-    public void chunk(String hash, int index, int count, byte[] data) {
+    public void chunk(String hash, int index, int count, byte[] data, Object connection) {
         String safeHash = hash.toLowerCase();
         if (count <= 0 || count > 100_000 || index < 0 || index >= count) return;
         io.execute(() -> {
+            if (verified.contains(safeHash)) return; // a repeat of a file already stored
             byte[][] parts = pending.compute(safeHash, (h, old) -> old != null && old.length == count ? old : new byte[count][]);
             parts[index] = data;
             for (byte[] part : parts) if (part == null) return;
@@ -99,7 +105,7 @@ public final class FileCache {
                 Files.write(tmp, all);
                 Files.move(tmp, path(safeHash, ext), StandardCopyOption.REPLACE_EXISTING);
                 verified.add(safeHash);
-                stored.accept(safeHash);
+                reply.send(connection, SneakySoundClient.HAVE, safeHash);
             } catch (IOException e) {
                 SneakySoundClient.LOGGER.warn("Could not write {}: {}", safeHash, e.toString());
             }
