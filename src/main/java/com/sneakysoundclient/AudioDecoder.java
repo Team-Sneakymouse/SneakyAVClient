@@ -229,6 +229,8 @@ public final class AudioDecoder {
             if (in.read(24) != 0x564342) throw new IOException("broken Vorbis codebook");
             int dim = in.read(16);
             long entries = in.read(24);
+            // JOrbis steps through vectors dim at a time (residues, floor 0, lookups): dim 0 would never end
+            if (dim == 0) throw new IOException("broken Vorbis codebook");
             dims[b] = dim;
             values += entries * 4; // lengths, codewords, the decode tree
             if (values > MAX_BOOK_VALUES) throw new IOException("Vorbis codebooks too big");
@@ -247,6 +249,11 @@ public final class AudioDecoder {
             }
             int lookup = in.read(4);
             if (lookup == 1 || lookup == 2) {
+                // JOrbis works out lookup 1's values with int powers in a loop: (vals+1)^dim past an int can
+                // overflow into one that never ends
+                if (lookup == 1 && Math.pow(lookup1Values(entries, dim) + 1, dim) > Integer.MAX_VALUE) {
+                    throw new IOException("broken Vorbis codebook");
+                }
                 in.skip(64);
                 int bits = in.read(4) + 1;
                 in.read(1);
@@ -309,7 +316,6 @@ public final class AudioDecoder {
 
     /** The Vorbis lookup1_values: the largest r with r^dim <= entries. */
     static long lookup1Values(long entries, int dim) {
-        if (dim == 0) return 0;
         long r = (long) Math.floor(Math.pow(entries, 1.0 / dim));
         while (r > 0 && Math.pow(r, dim) > entries) r--;
         while (Math.pow(r + 1, dim) <= entries) r++;

@@ -1,5 +1,7 @@
 package com.sneakysoundclient;
 
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -125,5 +127,18 @@ class AudioDecoderTest {
         Pcm pcm = AudioDecoder.decode(tone);
         assertTrue(pcm.length > 0);
         pcm.free();
+    }
+
+    @Test
+    void codebooksJOrbisWouldLoopForeverOnAreTurnedDown() throws Exception {
+        // plain JOrbis never returns from the dim 0 one (its lookup1 loop); dim 40 overflows the same loop's ints
+        for (String name : List.of("/hostile-dim0.ogg", "/hostile-dim40.ogg")) {
+            Path file = Path.of(getClass().getResource(name).toURI());
+            IOException e = assertTimeoutPreemptively(java.time.Duration.ofSeconds(5), () -> assertThrows(IOException.class, () -> AudioDecoder.decode(file)));
+            assertEquals("broken Vorbis codebook", e.getMessage(), name);
+        }
+        assertEquals(1, AudioDecoder.lookup1Values(1, 40));
+        assertEquals(4, AudioDecoder.lookup1Values(17, 2));
+        assertEquals(2, AudioDecoder.lookup1Values(8, 3));
     }
 }
