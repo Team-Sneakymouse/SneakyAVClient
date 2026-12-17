@@ -107,4 +107,23 @@ class AudioDecoderTest {
         packet.bytes = data.capacity();
         return packet;
     }
+
+    @Test
+    void aSetupHeaderAskingForHugeTablesIsTurnedDownBeforeAnythingIsAllocated() throws Exception {
+        // 3.3 KB asking JOrbis for 256 codebooks of 16.7M entries (17 GB): without the check, a 1 GiB heap runs out
+        for (String name : List.of("/hostile-codebooks.ogg", "/hostile-residue.ogg")) {
+            Path file = Path.of(getClass().getResource(name).toURI());
+            long before = Pcm.held();
+            long t = System.nanoTime();
+            IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
+            assertTrue(e.getMessage().contains("too big"), name + ": " + e.getMessage());
+            assertTrue(System.nanoTime() - t < 1_000_000_000L);
+            assertEquals(before, Pcm.held());
+        }
+        // a real file's setup is far below the limit
+        Path tone = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
+        Pcm pcm = AudioDecoder.decode(tone);
+        assertTrue(pcm.length > 0);
+        pcm.free();
+    }
 }

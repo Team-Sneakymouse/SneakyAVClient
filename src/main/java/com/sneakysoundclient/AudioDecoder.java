@@ -123,6 +123,7 @@ public final class AudioDecoder {
                         if (r == 0) break;
                         if (r < 0) throw new IOException("broken Vorbis header");
                         checkComment(packet); // any header packet that says it's comments
+                        checkSetup(packet); // and any that says it's the setup
                         if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
                         headers++;
                     }
@@ -201,6 +202,147 @@ public final class AudioDecoder {
             at += 4;
             if (length > end - at) throw new IOException("broken Vorbis comment header");
             at += (int) length;
+        }
+    }
+
+    /** What JOrbis may allocate for a setup header's codebooks, in 4-byte values: tens of MB at most. */
+    static final long MAX_BOOK_VALUES = 8L << 20;
+    /** Residue classification tables (classifications to the classbook's dimensions). */
+    static final long MAX_RESIDUE_PARTVALS = 1L << 18;
+    /** A residue's range: Vorbis blocks are at most 8192 samples, so its half is 4096. */
+    static final int MAX_RESIDUE_END = 1 << 16;
+
+    /**
+     * The Vorbis setup header's table sizes, checked before JOrbis allocates what they say (Vorbis I spec 4.2.4): a few
+     * kilobytes of header can ask for gigabytes of codebooks or residue tables. Reads the codebooks, time transforms,
+     * floors and residues, and turns down a file whose codebooks would take more than {@link #MAX_BOOK_VALUES} values,
+     * whose residue tables would have more than {@link #MAX_RESIDUE_PARTVALS} entries, or whose header doesn't add up.
+     * Returns the codebooks' values (0 for any other packet).
+     */
+    static long checkSetup(Packet packet) throws IOException {
+        if (packet.bytes < 7 || packet.packet_base[packet.packet] != 5) return 0; // not the setup header
+        Bits in = new Bits(packet.packet_base, packet.packet + 7, packet.bytes - 7);
+        int books = in.read(8) + 1;
+        int[] dims = new int[books];
+        long values = 0;
+        for (int b = 0; b < books; b++) {
+            if (in.read(24) != 0x564342) throw new IOException("broken Vorbis codebook");
+            int dim = in.read(16);
+            long entries = in.read(24);
+            dims[b] = dim;
+            values += entries * 4; // lengths, codewords, the decode tree
+            if (values > MAX_BOOK_VALUES) throw new IOException("Vorbis codebooks too big");
+            if (in.read(1) == 1) { // ordered: runs of entries of each length
+                in.read(5);
+                long entry = 0;
+                while (entry < entries) {
+                    entry += in.read(ilog(entries - entry));
+                    if (entry > entries) throw new IOException("broken Vorbis codebook");
+                }
+            } else {
+                boolean sparse = in.read(1) == 1;
+                for (long e = 0; e < entries; e++) {
+                    if (!sparse || in.read(1) == 1) in.read(5);
+                }
+            }
+            int lookup = in.read(4);
+            if (lookup == 1 || lookup == 2) {
+                in.skip(64);
+                int bits = in.read(4) + 1;
+                in.read(1);
+                long quantvals = lookup == 1 ? lookup1Values(entries, dim) : entries * dim;
+                values += quantvals + entries * dim; // and JOrbis unpacks every entry's vector
+                if (values > MAX_BOOK_VALUES) throw new IOException("Vorbis codebooks too big");
+                in.skip(quantvals * bits); // they're in the packet
+            } else if (lookup != 0) {
+                throw new IOException("broken Vorbis codebook");
+            }
+        }
+        int times = in.read(6) + 1;
+        for (int i = 0; i < times; i++) if (in.read(16) != 0) throw new IOException("broken Vorbis setup");
+        int floors = in.read(6) + 1;
+        for (int i = 0; i < floors; i++) {
+            int type = in.read(16);
+            if (type == 0) {
+                in.skip(8 + 16 + 16 + 6 + 8);
+                in.skip(8L * (in.read(4) + 1));
+            } else if (type == 1) {
+                int partitions = in.read(5);
+                int[] classOf = new int[partitions];
+                int maxClass = -1;
+                for (int p = 0; p < partitions; p++) maxClass = Math.max(maxClass, classOf[p] = in.read(4));
+                int[] classDims = new int[maxClass + 1];
+                for (int c = 0; c <= maxClass; c++) {
+                    classDims[c] = in.read(3) + 1;
+                    int subclasses = in.read(2);
+                    if (subclasses != 0) in.read(8);
+                    in.skip(8L << subclasses);
+                }
+                in.read(2);
+                int rangeBits = in.read(4);
+                for (int p = 0; p < partitions; p++) in.skip((long) rangeBits * classDims[classOf[p]]);
+            } else {
+                throw new IOException("broken Vorbis floor");
+            }
+        }
+        int residues = in.read(6) + 1;
+        for (int i = 0; i < residues; i++) {
+            if (in.read(16) > 2) throw new IOException("broken Vorbis residue");
+            int begin = in.read(24);
+            int end = in.read(24);
+            int partitionSize = in.read(24) + 1;
+            int classifications = in.read(6) + 1;
+            int classbook = in.read(8);
+            if (classbook >= books || end < begin || end > MAX_RESIDUE_END) throw new IOException("broken Vorbis residue");
+            double partvals = Math.pow(classifications, dims[classbook]);
+            if (partvals * Math.max(1, dims[classbook]) > MAX_RESIDUE_PARTVALS) throw new IOException("Vorbis residue tables too big");
+            int stages = 0;
+            for (int c = 0; c < classifications; c++) {
+                int cascade = in.read(3);
+                if (in.read(1) == 1) cascade |= in.read(5) << 3;
+                stages += Integer.bitCount(cascade);
+            }
+            in.skip(8L * stages);
+        }
+        return values;
+    }
+
+    /** The Vorbis lookup1_values: the largest r with r^dim <= entries. */
+    static long lookup1Values(long entries, int dim) {
+        if (dim == 0) return 0;
+        long r = (long) Math.floor(Math.pow(entries, 1.0 / dim));
+        while (r > 0 && Math.pow(r, dim) > entries) r--;
+        while (Math.pow(r + 1, dim) <= entries) r++;
+        return r;
+    }
+
+    private static int ilog(long v) {
+        return 64 - Long.numberOfLeadingZeros(v);
+    }
+
+    /** Vorbis bits, least significant first, within one packet: reading past its end is a broken header. */
+    private static final class Bits {
+        private final byte[] data;
+        private final long end;
+        private long at;
+
+        Bits(byte[] data, int from, int length) {
+            this.data = data;
+            this.at = (long) from * 8;
+            this.end = (long) (from + length) * 8;
+        }
+
+        int read(int n) throws IOException {
+            if (n == 0) return 0;
+            if (end - at < n) throw new IOException("Vorbis setup header ends early");
+            int v = 0;
+            for (int i = 0; i < n; i++, at++) v |= ((data[(int) (at >> 3)] >> (at & 7)) & 1) << i;
+            return v;
+        }
+
+        void skip(long n) throws IOException {
+            if (n < 0 || end - at < n) throw new IOException("Vorbis setup header ends early");
+            at += n;
         }
     }
 
