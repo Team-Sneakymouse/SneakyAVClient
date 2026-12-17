@@ -2,7 +2,9 @@ package com.sneakysoundclient;
 
 /**
  * Band-limited resampling with a Kaiser-windowed sinc, the same filter SneakySendSound uses: songs at 44.1 kHz keep
- * clean treble instead of the grit straight-line interpolation leaves. Runs once per file as it loads.
+ * clean treble instead of the grit straight-line interpolation leaves. Streams: input goes in in blocks
+ * ({@link #push}), each output sample comes out as soon as the input it needs is in, and only that much input is
+ * kept; {@link #finish} gives the rest, reading past the end as silence.
  */
 final class Resampler {
     private static final double PASS = 0.91;
@@ -21,6 +23,18 @@ final class Resampler {
     static final int MAX_RATE = 384_000;
     private final boolean exact;
     private final float[][] table;
+
+    /** Takes output samples, one at a time. */
+    interface Out {
+        void put(float sample) throws java.io.IOException;
+    }
+
+    /** Input samples kept: from {@link #bufStart}, {@link #bufLength} of them. */
+    private float[] buf = new float[8192];
+    private long bufStart;
+    private int bufLength;
+    private long inCount;
+    private long outCount;
 
     Resampler(int inRate, int outRate) {
         if (inRate <= 0 || outRate <= 0 || inRate > MAX_RATE || outRate > MAX_RATE) {
@@ -52,32 +66,55 @@ final class Resampler {
         return row;
     }
 
-    float[] process(float[] input) {
-        if (inRate == outRate) return input;
-        int length = (int) ((long) input.length * outRate / inRate);
-        float[] output = new float[length];
-        for (int i = 0; i < length; i++) {
-            long position = i * down;
-            int base = (int) (position / up);
+    /** Adds {@code length} input samples and puts out every output sample they complete. */
+    void push(float[] input, int length, Out out) throws java.io.IOException {
+        if (bufLength + length > buf.length) buf = java.util.Arrays.copyOf(buf, Math.max(buf.length * 2, bufLength + length));
+        System.arraycopy(input, 0, buf, bufLength, length);
+        bufLength += length;
+        inCount += length;
+        emit(out, false);
+    }
+
+    /** The input has ended: puts out the rest, as many samples as the input's length at the output rate. */
+    void finish(Out out) throws java.io.IOException {
+        emit(out, true);
+    }
+
+    private void emit(Out out, boolean finishing) throws java.io.IOException {
+        long total = finishing ? inCount * outRate / inRate : Long.MAX_VALUE;
+        while (outCount < total) {
+            long position = outCount * down;
+            long base = position / up;
+            if (!finishing && base + half > inCount - 1) break; // needs input not in yet
             long remainder = position % up;
+            float value;
             if (exact) {
-                output[i] = (float) dot(input, base, table[(int) remainder]);
+                value = (float) dot(base, table[(int) remainder]);
             } else {
                 double at = (double) remainder / up * phases;
                 int p = (int) Math.floor(at);
                 double blend = at - p;
-                output[i] = (float) (dot(input, base, table[p]) * (1 - blend) + dot(input, base, table[p + 1]) * blend);
+                value = (float) (dot(base, table[p]) * (1 - blend) + dot(base, table[p + 1]) * blend);
             }
+            out.put(value);
+            outCount++;
         }
-        return output;
+        // keep only what the next output sample can still need
+        long keepFrom = outCount * down / up - half + 1;
+        int drop = (int) Math.max(0, Math.min(bufLength, keepFrom - bufStart));
+        if (drop > 0) {
+            System.arraycopy(buf, drop, buf, 0, bufLength - drop);
+            bufStart += drop;
+            bufLength -= drop;
+        }
     }
 
-    private double dot(float[] input, int base, float[] weights) {
-        int first = base - half + 1;
+    private double dot(long base, float[] weights) {
+        long first = base - half + 1;
         double sum = 0;
         for (int j = 0; j < weights.length; j++) {
-            int at = first + j;
-            if (at >= 0 && at < input.length) sum += input[at] * weights[j];
+            long at = first + j - bufStart;
+            if (at >= 0 && at < bufLength) sum += buf[(int) at] * weights[j];
         }
         return sum;
     }

@@ -25,17 +25,19 @@ public final class SneakySoundClient implements ClientModInitializer {
     public static final Logger LOGGER = LoggerFactory.getLogger("SneakySoundClient");
     public static final int PROTOCOL = 1;
     /**
-     * Sent after the version in HELLO (servers before these ignore the extra bytes): {@link #RESTARTS_DOWNLOADS} and
-     * {@link #HAVE_AFTER_DOWNLOAD}.
+     * Sent after the version in HELLO (servers before these ignore the extra bytes): {@link #RESTARTS_DOWNLOADS},
+     * {@link #HAVE_AFTER_DOWNLOAD} and {@link #PLAY_REPORTS}.
      */
-    public static final int FEATURES = 3;
+    public static final int FEATURES = 7;
     /** A download whose chunk count changes starts over, so the server may use any chunk size. */
     public static final int RESTARTS_DOWNLOADS = 1;
     /** HAVE is sent once a downloaded file is verified and stored, so the server knows it has arrived. */
     public static final int HAVE_AFTER_DOWNLOAD = 2;
+    /** A karaoke play says STARTED once its track is audible, or FAILED, so the server mutes the singer at the right time. */
+    public static final int PLAY_REPORTS = 4;
 
     // Serverbound types
-    static final int HELLO = 0, PING = 1, WANT = 2, HAVE = 3, VOCAL = 4;
+    static final int HELLO = 0, PING = 1, WANT = 2, HAVE = 3, VOCAL = 4, STARTED = 5, FAILED = 6;
     // Clientbound types
     static final int WELCOME = 0, PONG = 1, OFFER = 2, CHUNK = 3, PLAY = 4, STOP = 5;
 
@@ -145,16 +147,18 @@ public final class SneakySoundClient implements ClientModInitializer {
             switch (in.readUnsignedByte()) {
                 case WELCOME -> {
                     int protocol = in.readInt();
+                    if (welcomed) return; // a repeat, after the channel was registered: not a sign of life
                     lastPongNanos = System.nanoTime();
-                    if (welcomed) return; // a repeat, after the channel was registered
                     LOGGER.info("SneakySendSound server says WELCOME (protocol {})", protocol);
                     welcomed = true;
                     fastPings = 5;
                     nextPingNanos = 0;
                 }
                 case PONG -> {
-                    lastPongNanos = System.nanoTime();
-                    CLOCK.onPong(in.readLong(), in.readLong(), payload.receivedNanos());
+                    long clientNanos = in.readLong();
+                    long serverNanos = in.readLong();
+                    lastPongNanos = System.nanoTime(); // only once it read whole
+                    CLOCK.onPong(clientNanos, serverNanos, payload.receivedNanos());
                 }
                 case OFFER -> cache.offer(in.readUTF(), in.readLong(), in.readUTF(), connection);
                 case CHUNK -> {

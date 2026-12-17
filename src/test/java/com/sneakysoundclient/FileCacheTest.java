@@ -36,8 +36,12 @@ class FileCacheTest {
     }
 
     private FileCache cache(Path dir, long quota) {
+        return cache(dir, quota, FileCache.IDLE_NANOS);
+    }
+
+    private FileCache cache(Path dir, long quota, long idle) {
         return new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) ->
-                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), quota);
+                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), quota, idle);
     }
 
     private static String sha256(byte[] data) {
@@ -149,6 +153,8 @@ class FileCacheTest {
         send(cache, FILE, HASH, 1000, CONNECTION);
         cache.awaitIdle();
         Files.setLastModifiedTime(dir.resolve(HASH + ".ogg"), FileTime.fromMillis(1000));
+        cache = cache(dir, 5000); // a new session: the first file's HAVE no longer pins it
+        cache.awaitIdle();
         ask(cache, second, secondHash, CONNECTION);
         send(cache, second, secondHash, 1000, CONNECTION);
         cache.awaitIdle();
@@ -160,7 +166,7 @@ class FileCacheTest {
     @Test
     void halfWrittenFilesFromLastTimeAreRemoved(@TempDir Path dir) throws Exception {
         Files.write(dir.resolve(HASH + ".part"), new byte[10]);
-        Files.write(dir.resolve("old.tmp"), new byte[10]);
+        Files.write(dir.resolve(HASH + ".tmp"), new byte[10]); // an older version's
         cache(dir).awaitIdle();
         try (var files = Files.list(dir)) {
             assertEquals(0, files.count());
@@ -174,4 +180,65 @@ class FileCacheTest {
         cache.awaitIdle();
         assertTrue(replies.isEmpty());
     }
+
+    @Test
+    void filesPromisedOrNotOursAreNeverEvictedAndDownloadsCountAtTheirSize(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir, 5000);
+        Files.write(dir.resolve("notes.ogg"), new byte[10_000]); // the player's, not a hash name
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.awaitIdle();
+        Files.setLastModifiedTime(dir.resolve(HASH + ".ogg"), FileTime.fromMillis(1000));
+        byte[] second = Arrays.copyOf(FILE, 2500);
+        second[0] = 1;
+        String secondHash = sha256(second);
+        ask(cache, second, secondHash, CONNECTION); // 3000 + 2500 offered: over 5000, but the first was promised
+        assertTrue(Files.exists(dir.resolve(HASH + ".ogg")), "pinned by its HAVE");
+        assertTrue(Files.exists(dir.resolve("notes.ogg")), "not ours");
+    }
+
+    @Test
+    void foreignFilesSurviveTheStartupCleanAndTempFilesAreNotFollowed(@TempDir Path dir) throws Exception {
+        Path elsewhere = Files.createTempFile("target", ".txt");
+        try {
+            Files.write(dir.resolve("mine.part"), new byte[1]);
+            Files.createSymbolicLink(dir.resolve(HASH + ".part"), elsewhere);
+            FileCache cache = cache(dir);
+            cache.awaitIdle();
+            assertTrue(Files.exists(dir.resolve("mine.part")), "not a name we make");
+            assertTrue(Files.exists(elsewhere), "the link went, not what it points to");
+            ask(cache, FILE, HASH, CONNECTION);
+            send(cache, FILE, HASH, 1000, CONNECTION);
+            cache.awaitIdle();
+            assertArrayEquals(FILE, Files.readAllBytes(dir.resolve(HASH + ".ogg")));
+            assertEquals(0, Files.size(elsewhere));
+        } finally {
+            Files.deleteIfExists(elsewhere);
+        }
+    }
+
+    @Test
+    void aCacheFolderThatIsALinkIsNotWrittenTo(@TempDir Path dir) throws Exception {
+        Path real = Files.createDirectory(dir.resolve("real"));
+        Path link = Files.createSymbolicLink(dir.resolve("cache"), real);
+        FileCache cache = cache(link);
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertTrue(replies.isEmpty(), "no WANT");
+    }
+
+    @Test
+    void aDownloadThatStopsGettingChunksGivesUpItsSlot(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir, FileCache.DEFAULT_MAX_CACHE_BYTES, 50_000_000L);
+        for (int i = 0; i < FileCache.MAX_DOWNLOADS; i++) {
+            byte[] other = Arrays.copyOf(FILE, 100 + i);
+            ask(cache, other, sha256(other), CONNECTION);
+        }
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertEquals(FileCache.MAX_DOWNLOADS, replies.size(), "all slots taken");
+        Thread.sleep(100);
+        ask(cache, FILE, HASH, CONNECTION);
+    }
+
 }

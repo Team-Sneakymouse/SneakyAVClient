@@ -1,44 +1,152 @@
 package com.sneakysoundclient;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.sound.sampled.AudioFileFormat;
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PlaybackTest {
 
+    private static final long SECOND = 1_000_000_000L;
+    /** STARTED and FAILED sent, as "STARTED 7" or "FAILED 7 reason". */
+    private final List<String> sent = new CopyOnWriteArrayList<>();
+
+    @TempDir Path dir;
+
+    @BeforeEach
+    void setUp() {
+        VoiceOutput.set(() -> frame -> { });
+        SneakySoundClient.cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> { });
+        Playback.send = (connection, bytes) -> {
+            try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
+                int type = in.readUnsignedByte();
+                long playId = in.readLong();
+                sent.add(type == SneakySoundClient.STARTED ? "STARTED " + playId : "FAILED " + playId + " " + in.readUTF());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        long now = System.nanoTime();
+        SneakySoundClient.CLOCK.onPong(now, now, now); // server time = ours
+    }
+
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         Playback.stopAll();
+        until(() -> Playback.active() == 0, SECOND);
         VoiceOutput.set(null);
+        SneakySoundClient.CLOCK.reset();
+        Playback.send = SneakySoundClient::sendOn;
+    }
+
+    private static boolean until(BooleanSupplier done, long nanos) throws InterruptedException {
+        long end = System.nanoTime() + nanos;
+        while (!done.getAsBoolean() && System.nanoTime() < end) Thread.sleep(5);
+        return done.getAsBoolean();
+    }
+
+    /** A cached file the cache has checked: half a second of tone, or {@code junk} bytes. */
+    private String cached(byte[] junk) throws Exception {
+        byte[] bytes = junk;
+        String ext = "ogg";
+        if (bytes == null) {
+            byte[] pcm = new byte[24_000 * 2];
+            for (int i = 0; i < 24_000; i++) {
+                short v = (short) (Math.sin(i * 0.05) * 8000);
+                pcm[2 * i] = (byte) v;
+                pcm[2 * i + 1] = (byte) (v >> 8);
+            }
+            Path tmp = dir.resolve("tone.tmpwav");
+            AudioSystem.write(new AudioInputStream(new ByteArrayInputStream(pcm), new AudioFormat(48_000f, 16, 1, true, false), 24_000),
+                    AudioFileFormat.Type.WAVE, tmp.toFile());
+            bytes = Files.readAllBytes(tmp);
+            Files.delete(tmp);
+            ext = "wav";
+        }
+        String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        Files.write(dir.resolve(hash + "." + ext), bytes);
+        SneakySoundClient.cache.offer(hash, bytes.length, ext, "connection");
+        SneakySoundClient.cache.awaitIdle();
+        assertNotNull(SneakySoundClient.cache.file(hash));
+        return hash;
     }
 
     @Test
-    void aKaraokePlayWaitingForItsFileForwardsNoMicAndStopEndsItAtOnce(@TempDir Path dir) throws Exception {
-        VoiceOutput.set(() -> frame -> { });
-        SneakySoundClient.cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> { });
-        Playback.start(7L, "ab".repeat(32), 0L, 0L, 1f, true, "connection");
+    void aKaraokePlayWaitingForItsFileForwardsNoMicAndStopEndsItAtOnce() throws Exception {
+        Playback.start(7L, "ab".repeat(32), System.nanoTime(), 0L, 1f, true, "connection");
         Thread.sleep(100);
         assertEquals(1, Playback.active());
         assertNull(Playback.karaoke(), "the track isn't playing, so the mic isn't forwarded");
         Playback.stop(7L);
-        long until = System.nanoTime() + 1_000_000_000L;
-        while (Playback.active() > 0 && System.nanoTime() < until) Thread.sleep(5);
-        assertEquals(0, Playback.active());
+        assertTrue(until(() -> Playback.active() == 0, SECOND));
+        assertTrue(sent.isEmpty(), "stopped by the server: nothing to tell it");
     }
 
     @Test
-    void manyPlaysAtOnceDontEachGetAThread(@TempDir Path dir) throws Exception {
-        VoiceOutput.set(() -> frame -> { });
-        SneakySoundClient.cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> { });
+    void stopWakesAPlayParkedForADistantStart() throws Exception {
+        String hash = cached(null);
+        Playback.start(8L, hash, System.nanoTime() + 20 * SECOND, 0L, 1f, true, "connection");
+        Thread.sleep(500); // decoded, now parked until 20 s from now
+        assertEquals(1, Playback.active());
+        long stopped = System.nanoTime();
+        Playback.stop(8L);
+        assertTrue(until(() -> Playback.active() == 0, SECOND));
+        assertTrue(System.nanoTime() - stopped < 200_000_000L, "woken, not left to sleep out its 20 s");
+    }
+
+    @Test
+    void aKaraokeTrackSaysStartedOnceAudibleAndForwardsTheMicOnlyThen() throws Exception {
+        String hash = cached(null);
+        Playback.start(9L, hash, System.nanoTime() + SECOND / 5, 0L, 1f, true, "connection");
+        assertTrue(until(() -> Playback.karaoke() != null, 2 * SECOND));
+        assertEquals(List.of("STARTED 9"), sent);
+        assertTrue(until(() -> Playback.active() == 0, 2 * SECOND), "half a second of track");
+        assertNull(Playback.karaoke(), "after the track: not forwarded");
+    }
+
+    @Test
+    void karaokePlaysThatCantPlayAreTurnedDownWithFailed() throws Exception {
+        String hash = cached(null);
+        String junk = cached(new byte[] {1, 2, 3});
+        long now = System.nanoTime();
+        Playback.start(1L, hash, now, 0L, 0f, true, "connection");
+        Playback.start(2L, hash, now, -48_000L, 1f, true, "connection");
+        Playback.start(3L, hash, now + 60 * SECOND, 0L, 1f, true, "connection");
+        Playback.start(4L, junk, now, 0L, 1f, true, "connection");
+        Playback.start(5L, hash, now, 0L, Float.NaN, false, "connection"); // not karaoke: only logged
+        assertTrue(until(() -> sent.size() >= 4, 3 * SECOND));
+        assertTrue(sent.contains("FAILED 1 it came with volume 0.0"));
+        assertTrue(sent.contains("FAILED 2 it came with a negative start"));
+        assertTrue(sent.contains("FAILED 3 it starts too far ahead"));
+        assertTrue(sent.stream().anyMatch(s -> s.startsWith("FAILED 4 couldn't decode the track")), sent.toString());
+        assertEquals(4, sent.size());
+        assertTrue(until(() -> Playback.active() == 0, SECOND));
+        assertEquals(0, Pcm.held(), "nothing decoded is left held");
+    }
+
+    @Test
+    void manyPlaysAtOnceDontEachGetAThread() {
         int before = Thread.activeCount();
-        for (long id = 0; id < 50; id++) Playback.start(id, "ab".repeat(32), 0L, 0L, 1f, false, "connection");
+        for (long id = 0; id < 50; id++) Playback.start(id, "ab".repeat(32), System.nanoTime(), 0L, 1f, false, "connection");
         assertTrue(Playback.active() <= 20, "4 playing and 16 waiting at most, the rest turned down");
         assertTrue(Thread.activeCount() - before <= 5, "a few shared threads");
     }

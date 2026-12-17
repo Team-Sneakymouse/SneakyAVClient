@@ -21,7 +21,7 @@ class HelloTest {
             assertEquals(0, in.readUnsignedByte());
             assertEquals(1, in.readInt());
             assertEquals("0.2.0", in.readUTF());
-            assertEquals(SneakySoundClient.RESTARTS_DOWNLOADS | SneakySoundClient.HAVE_AFTER_DOWNLOAD, in.readInt());
+            assertEquals(SneakySoundClient.RESTARTS_DOWNLOADS | SneakySoundClient.HAVE_AFTER_DOWNLOAD | SneakySoundClient.PLAY_REPORTS, in.readInt());
             assertEquals(0, in.available());
         }
     }

@@ -12,14 +12,19 @@ import com.jcraft.jorbis.Info;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
-import java.io.ByteArrayInputStream;
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 /**
- * Decodes a cached ogg/wav to 48 kHz mono 16-bit PCM. Files over {@link #MAX_SECONDS} long, or with a sample rate or
- * channel count outside what real audio uses, are turned down before they can take much memory.
+ * Decodes a cached ogg/wav to 48 kHz mono 16-bit PCM, streaming: the file is read a few KiB at a time, and each block
+ * is downmixed, resampled and stored as it comes, so nothing but the result ({@link Pcm}, within its budget) grows
+ * with the track. Files over {@link #MAX_SECONDS} long, or with a sample rate or channel count outside what real audio
+ * uses, are turned down as soon as that's known. {@code cancelled} is checked as it goes.
  */
 public final class AudioDecoder {
 
@@ -29,16 +34,23 @@ public final class AudioDecoder {
     static final int MIN_RATE = 8_000;
     static final int MAX_RATE = 192_000;
     static final int MAX_CHANNELS = 8;
+    private static final int READ = 4096;
 
-    public static short[] decode(Path file) throws IOException {
-        return decode(file, MAX_SECONDS);
+    static Pcm decode(Path file) throws IOException {
+        return decode(file, MAX_SECONDS, () -> false);
     }
 
-    static short[] decode(Path file, int maxSeconds) throws IOException {
-        if (Files.size(file) > FileCache.MAX_FILE_BYTES) throw new IOException("too big");
-        byte[] bytes = Files.readAllBytes(file);
-        String name = file.getFileName().toString();
-        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".wav") ? decodeWav(bytes, maxSeconds) : decodeOgg(bytes, maxSeconds);
+    static Pcm decode(Path file, int maxSeconds, BooleanSupplier cancelled) throws IOException {
+        Pcm.Builder out = new Pcm.Builder(cancelled);
+        try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
+            boolean wav = file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".wav");
+            if (wav) decodeWav(in, maxSeconds, out);
+            else decodeOgg(in, maxSeconds, out);
+            if (out.length() == 0) throw new IOException("no audio in it");
+            return out.finish();
+        } finally {
+            out.abandon(); // does nothing once finished
+        }
     }
 
     private static void check(int channels, float rate) throws IOException {
@@ -46,11 +58,41 @@ public final class AudioDecoder {
         if (!(rate >= MIN_RATE && rate <= MAX_RATE)) throw new IOException("sample rate " + rate);
     }
 
+    /** Mono samples at the file's rate, in blocks: resampled to 48 kHz on the way into {@code out}. */
+    private static final class Mono {
+        private final Resampler resampler;
+        private final Pcm.Builder out;
+        private final long maxFrames;
+        private final int maxSeconds;
+        private long frames;
+
+        Mono(int rate, int maxSeconds, Pcm.Builder out) {
+            this.resampler = rate == RATE ? null : new Resampler(rate, RATE);
+            this.out = out;
+            this.maxFrames = (long) maxSeconds * rate;
+            this.maxSeconds = maxSeconds;
+        }
+
+        void push(float[] block, int length) throws IOException {
+            frames += length;
+            if (frames > maxFrames) throw new IOException("longer than " + maxSeconds + " s");
+            if (resampler == null) {
+                for (int i = 0; i < length; i++) out.put(block[i]);
+            } else {
+                resampler.push(block, length, out);
+            }
+        }
+
+        void finish() throws IOException {
+            if (resampler != null) resampler.finish(out);
+        }
+    }
+
     /**
      * Ogg Vorbis through JOrbis, the same pure-Java decoder the server uses. Not stb_vorbis: Minecraft's LWJGL allocates
      * its output on a different heap than LibCStdlib.free releases, which corrupted the native heap and crashed the game.
      */
-    private static short[] decodeOgg(byte[] bytes, int maxSeconds) throws IOException {
+    private static void decodeOgg(InputStream in, int maxSeconds, Pcm.Builder pcmOut) throws IOException {
         SyncState sync = new SyncState();
         sync.init();
         StreamState stream = new StreamState();
@@ -62,50 +104,41 @@ public final class AudioDecoder {
         comment.init();
         DspState dsp = new DspState();
         Block block = new Block(dsp);
-        int[] read = {0};
-        java.util.function.BooleanSupplier more = () -> {
-            if (read[0] >= bytes.length) return false;
-            int n = Math.min(4096, bytes.length - read[0]);
-            int at = sync.buffer(n);
-            System.arraycopy(bytes, read[0], sync.data, at, n);
-            sync.wrote(n);
-            read[0] += n;
-            return true;
-        };
         try {
-            if (!more.getAsBoolean() || sync.pageout(page) != 1) throw new IOException("not an Ogg file");
+            if (!feed(sync, in) || sync.pageout(page) != 1) throw new IOException("not an Ogg file");
             stream.init(page.serialno());
             if (stream.pagein(page) < 0 || stream.packetout(packet) != 1) throw new IOException("broken Ogg header");
             if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
+            check(info.channels, info.rate);
             int headers = 1;
             while (headers < 3) {
                 int result = sync.pageout(page);
                 if (result == 0) {
-                    if (!more.getAsBoolean()) throw new IOException("Ogg file ends inside its headers");
+                    if (!feed(sync, in)) throw new IOException("Ogg file ends inside its headers");
                 } else if (result == 1) {
                     stream.pagein(page);
                     while (headers < 3) {
                         int r = stream.packetout(packet);
                         if (r == 0) break;
-                        if (r < 0 || info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
+                        if (r < 0) throw new IOException("broken Vorbis header");
+                        if (headers == 1) checkComment(packet);
+                        if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
                         headers++;
                     }
                 }
             }
             int channels = info.channels;
-            check(channels, info.rate);
-            long maxSamples = (long) maxSeconds * info.rate;
+            Mono mono = new Mono(info.rate, maxSeconds, pcmOut);
             dsp.synthesis_init(info);
             block.init(dsp);
-            short[] out = new short[1 << 16];
-            int size = 0;
             float[][][] pcm = new float[1][][];
             int[] index = new int[channels];
+            float[] mixed = new float[READ];
             boolean ended = false;
             while (!ended) {
                 int result = sync.pageout(page);
                 if (result == 0) {
-                    if (!more.getAsBoolean()) ended = true;
+                    if (!feed(sync, in)) ended = true;
                 } else if (result == 1) {
                     stream.pagein(page);
                     while (true) {
@@ -115,21 +148,20 @@ public final class AudioDecoder {
                         if (block.synthesis(packet) == 0) dsp.synthesis_blockin(block);
                         int samples;
                         while ((samples = dsp.synthesis_pcmout(pcm, index)) > 0) {
-                            if (size + samples > maxSamples) throw new IOException("longer than " + maxSeconds + " s");
-                            if (size + samples > out.length) out = java.util.Arrays.copyOf(out, Math.max(out.length * 2, size + samples));
-                            for (int i = 0; i < samples; i++) {
-                                float mixed = 0;
-                                for (int c = 0; c < channels; c++) mixed += pcm[0][c][index[c] + i];
-                                out[size++] = (short) Math.max(-32768, Math.min(32767, (int) (mixed / channels * 32767f)));
+                            int n = Math.min(samples, mixed.length);
+                            for (int i = 0; i < n; i++) {
+                                float sum = 0;
+                                for (int c = 0; c < channels; c++) sum += pcm[0][c][index[c] + i];
+                                mixed[i] = Math.max(-32768f, Math.min(32767f, sum / channels * 32767f));
                             }
-                            dsp.synthesis_read(samples);
+                            mono.push(mixed, n);
+                            dsp.synthesis_read(n);
                         }
                     }
                     if (page.eos() != 0) ended = true;
                 }
             }
-            if (size == 0) throw new IOException("Ogg file has no audio");
-            return toMono48k(java.util.Arrays.copyOf(out, size), 1, info.rate);
+            mono.finish();
         } finally {
             stream.clear();
             block.clear();
@@ -139,46 +171,78 @@ public final class AudioDecoder {
         }
     }
 
-    private static short[] decodeWav(byte[] bytes, int maxSeconds) throws IOException {
-        try (AudioInputStream source = AudioSystem.getAudioInputStream(new ByteArrayInputStream(bytes))) {
+    private static boolean feed(SyncState sync, InputStream in) throws IOException {
+        int at = sync.buffer(READ);
+        int n = in.read(sync.data, at, READ);
+        if (n <= 0) return false;
+        sync.wrote(n);
+        return true;
+    }
+
+    /**
+     * The Vorbis comment header's lengths, checked against the packet before JOrbis allocates what they say: a vendor
+     * string, a count of comments and each comment's length, all of which must fit in the packet.
+     */
+    static void checkComment(Packet packet) throws IOException {
+        byte[] data = packet.packet_base;
+        int at = packet.packet + 7; // type byte and "vorbis"
+        int end = packet.packet + packet.bytes;
+        if (packet.bytes < 7 || data[packet.packet] != 3) return; // not a comment header: JOrbis turns it down
+        long vendor = u32(data, at, end);
+        at += 4;
+        if (vendor > end - at) throw new IOException("broken Vorbis comment header");
+        at += (int) vendor;
+        long count = u32(data, at, end);
+        at += 4;
+        if (count > (end - at) / 4) throw new IOException("broken Vorbis comment header");
+        for (long i = 0; i < count; i++) {
+            long length = u32(data, at, end);
+            at += 4;
+            if (length > end - at) throw new IOException("broken Vorbis comment header");
+            at += (int) length;
+        }
+    }
+
+    private static long u32(byte[] data, int at, int end) throws IOException {
+        if (at < 0 || end - at < 4) throw new IOException("broken Vorbis comment header");
+        return (data[at] & 0xFFL) | (data[at + 1] & 0xFFL) << 8 | (data[at + 2] & 0xFFL) << 16 | (data[at + 3] & 0xFFL) << 24;
+    }
+
+    private static void decodeWav(InputStream file, int maxSeconds, Pcm.Builder out) throws IOException {
+        try (AudioInputStream source = AudioSystem.getAudioInputStream(file)) {
             AudioFormat in = source.getFormat();
             check(in.getChannels(), in.getSampleRate());
+            int channels = in.getChannels();
             AudioFormat pcm16 = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, in.getSampleRate(), 16,
-                    in.getChannels(), in.getChannels() * 2, in.getSampleRate(), false);
+                    channels, channels * 2, in.getSampleRate(), false);
             try (AudioInputStream converted = AudioSystem.getAudioInputStream(pcm16, source)) {
-                long maxBytes = (long) maxSeconds * Math.round(in.getSampleRate()) * in.getChannels() * 2;
-                // a whole frame more than allowed: a sound stream won't read part of a frame
-                byte[] raw = converted.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, maxBytes + in.getChannels() * 2L));
-                if (raw.length > maxBytes) throw new IOException("longer than " + maxSeconds + " s");
-                short[] interleaved = new short[raw.length / 2];
-                for (int i = 0; i < interleaved.length; i++) {
-                    interleaved[i] = (short) ((raw[2 * i] & 0xFF) | (raw[2 * i + 1] << 8));
+                Mono mono = new Mono(Math.round(in.getSampleRate()), maxSeconds, out);
+                int frameBytes = channels * 2;
+                byte[] raw = new byte[READ * frameBytes];
+                float[] mixed = new float[READ];
+                int filled = 0;
+                while (true) {
+                    int n = converted.read(raw, filled, raw.length - filled);
+                    if (n < 0) break;
+                    filled += n;
+                    int frames = filled / frameBytes;
+                    for (int f = 0; f < frames; f++) {
+                        int sum = 0;
+                        for (int c = 0; c < channels; c++) {
+                            int i = (f * channels + c) * 2;
+                            sum += (short) ((raw[i] & 0xFF) | (raw[i + 1] << 8));
+                        }
+                        mixed[f] = (float) sum / channels;
+                    }
+                    mono.push(mixed, frames);
+                    int rest = filled - frames * frameBytes;
+                    System.arraycopy(raw, frames * frameBytes, raw, 0, rest);
+                    filled = rest;
                 }
-                return toMono48k(interleaved, in.getChannels(), Math.round(in.getSampleRate()));
+                mono.finish();
             }
         } catch (javax.sound.sampled.UnsupportedAudioFileException e) {
             throw new IOException(e);
         }
-    }
-
-    /** Averages channels to mono, then resamples to 48 kHz. */
-    static short[] toMono48k(short[] interleaved, int channels, int rate) {
-        int frames = interleaved.length / Math.max(1, channels);
-        float[] mono = new float[frames];
-        for (int f = 0; f < frames; f++) {
-            int sum = 0;
-            for (int c = 0; c < channels; c++) sum += interleaved[f * channels + c];
-            mono[f] = (float) sum / channels;
-        }
-        if (rate == RATE) return toShorts(mono);
-        return toShorts(new Resampler(rate, RATE).process(mono));
-    }
-
-    private static short[] toShorts(float[] in) {
-        short[] out = new short[in.length];
-        for (int i = 0; i < in.length; i++) {
-            out[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, Math.round(in[i])));
-        }
-        return out;
     }
 }

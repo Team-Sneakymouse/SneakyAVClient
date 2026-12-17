@@ -9,6 +9,13 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import com.jcraft.jogg.Packet;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,7 +27,10 @@ class AudioDecoderTest {
     @Test
     void aStereo44kOggDecodesToMono48kInPureJava() throws Exception {
         Path file = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
-        short[] pcm = AudioDecoder.decode(file);
+        Pcm decoded = AudioDecoder.decode(file);
+        short[] pcm = new short[decoded.length];
+        for (int i = 0; i < pcm.length; i++) pcm[i] = decoded.get(i);
+        decoded.free();
         // 2 s at 48 kHz.
         assertEquals(96_000, pcm.length, 200);
         // Still a 440 Hz tone: count rising zero crossings over the middle second.
@@ -42,11 +52,59 @@ class AudioDecoderTest {
 
     @Test
     void oddRatesChannelsAndLengthsAreTurnedDown(@TempDir Path dir) throws Exception {
-        assertEquals(48_000, AudioDecoder.decode(wav(dir, 48_000, 1, 48_000)).length);
+        Pcm ok = AudioDecoder.decode(wav(dir, 48_000, 1, 48_000));
+        assertEquals(48_000, ok.length);
+        ok.free();
         assertThrows(IOException.class, () -> AudioDecoder.decode(wav(dir, 1_000_000, 1, 100)), "sample rate");
         assertThrows(IOException.class, () -> AudioDecoder.decode(wav(dir, 4_000, 1, 100)), "sample rate");
-        assertThrows(IOException.class, () -> AudioDecoder.decode(wav(dir, 48_000, 1, 48_000 * 3), 2), "3 s over a 2 s limit");
+        assertThrows(IOException.class, () -> AudioDecoder.decode(wav(dir, 48_000, 1, 48_000 * 3), 2, () -> false), "3 s over a 2 s limit");
         Path ogg = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
-        assertThrows(IOException.class, () -> AudioDecoder.decode(ogg, 1), "2 s over a 1 s limit");
+        assertThrows(IOException.class, () -> AudioDecoder.decode(ogg, 1, () -> false), "2 s over a 1 s limit");
+        assertEquals(0, Pcm.held(), "nothing held after failures");
+    }
+
+    @Test
+    void aCancelledDecodeStopsAndLetsGoOfWhatItHeld(@TempDir Path dir) throws Exception {
+        Path file = wav(dir, 44_100, 2, 44_100 * 5);
+        int[] checks = {0};
+        assertThrows(CancellationException.class, () -> AudioDecoder.decode(file, 600, () -> ++checks[0] > 2));
+        assertEquals(0, Pcm.held());
+    }
+
+    @Test
+    void streamingThroughTheResamplerInOddBlocksGivesTheSameAsOneBlock() throws Exception {
+        float[] input = new float[10_007];
+        for (int i = 0; i < input.length; i++) input[i] = (float) (Math.sin(i * 0.05) * 10_000);
+        List<Float> whole = new ArrayList<>();
+        Resampler one = new Resampler(44_100, 48_000);
+        one.push(input, input.length, whole::add);
+        one.finish(whole::add);
+        List<Float> parts = new ArrayList<>();
+        Resampler many = new Resampler(44_100, 48_000);
+        for (int at = 0; at < input.length; at += 333) {
+            int n = Math.min(333, input.length - at);
+            many.push(Arrays.copyOfRange(input, at, at + n), n, parts::add);
+        }
+        many.finish(parts::add);
+        assertEquals((int) (10_007L * 48_000 / 44_100), whole.size());
+        assertEquals(whole, parts);
+    }
+
+    @Test
+    void aVorbisCommentHeaderWhoseLengthsDontFitIsTurnedDown() throws Exception {
+        assertThrows(IOException.class, () -> AudioDecoder.checkComment(comment(Integer.MAX_VALUE, 0)), "vendor");
+        assertThrows(IOException.class, () -> AudioDecoder.checkComment(comment(4, 0x7FFFFFFF)), "comment count");
+        AudioDecoder.checkComment(comment(4, 0));
+    }
+
+    /** A comment header packet: a vendor of the given length (4 bytes there) and a comment count. */
+    private static Packet comment(int vendorLength, int count) {
+        ByteBuffer data = ByteBuffer.allocate(7 + 4 + 4 + 4 + 1).order(ByteOrder.LITTLE_ENDIAN);
+        data.put((byte) 3).put("vorbis".getBytes()).putInt(vendorLength).put("ABCD".getBytes()).putInt(count).put((byte) 1);
+        Packet packet = new Packet();
+        packet.packet_base = data.array();
+        packet.packet = 0;
+        packet.bytes = data.capacity();
+        return packet;
     }
 }

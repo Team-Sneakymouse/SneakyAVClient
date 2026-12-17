@@ -12,15 +12,23 @@ What it does:
   10 s (the server's plugin was reloaded), it says `HELLO` again, at most 30 times.
 - Caches offered sound files in `<gameDir>/sneakysendsound-cache/<sha256>.<ext>` and only downloads (`WANT`) what it
   doesn't already have. It takes chunks only for a file it asked for on that connection, up to the size offered (at
-  most 256 MiB, 4 downloads at once), writes them straight to a temp file and keeps the cache under 1 GiB, removing
-  the files used longest ago. A cached file counts only while it's still there at its size. `HAVE`, `WANT` and
-  `VOCAL` go only to the server that the request or `PLAY` came from.
+  most 256 MiB, 4 downloads at once; one that gets nothing for 30 s is dropped), writes them straight to a new temp
+  file (never through a link; a cache folder that is a link isn't written to) and keeps the cache under 1 GiB,
+  downloads in progress included, removing the files used longest ago. Only files it made are ever removed, and not
+  ones it just said `HAVE` for or is playing. A cached file counts only while it's still there at its size. `HAVE`,
+  `WANT`, `VOCAL`, `STARTED` and `FAILED` go only to the server that the request or `PLAY` came from.
 - On `PLAY`, decodes the file (ogg via JOrbis, bundled; wav via javax.sound; at most 10 minutes, 8-192 kHz, 8
-  channels; once however many plays want it at the same time), downmixes to 48 kHz mono and plays it
+  channels), streaming it through downmix and resampling into 48 kHz mono 16-bit, with 128 MiB for all decoded audio
+  together. A file is decoded once however many plays want it at the same time, and a decode nobody waits for any
+  more is cancelled. It plays it
   through a client-local Simple Voice Chat static channel (volume category `sendsound`), frame-locked to the server
-  clock. Late starts skip ahead. Plays share 4 threads; one whose file or clock isn't ready within 60 s gives up.
-- Karaoke: while the karaoke track is actually playing, each mic frame from SVC's `ClientSoundEvent` is Opus-encoded (Concentus, bundled)
-  and sent as `VOCAL`, stamped with the track position you were hearing.
+  clock. Late starts skip ahead. Plays share 4 threads; one whose file, clock or decoding isn't ready 30 s after the
+  `PLAY` arrived gives up. A `PLAY` with a volume that isn't above 0, a negative start or a start over 30 s ahead is
+  turned down.
+- Karaoke: says `STARTED` once the track is audible (the server mutes your normal voice then) or `FAILED` with a
+  reason. While the track is audible, each mic frame from SVC's `ClientSoundEvent` (SVC fires it only for what it
+  sends to the server itself: push-to-talk held or voice activated, not muted or disabled) is Opus-encoded
+  (Concentus, bundled) and sent as `VOCAL`, stamped with the track position you were hearing.
 
 Simple Voice Chat is optional: without it the mod still caches files, but playback and karaoke are off.
 
