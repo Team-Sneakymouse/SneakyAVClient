@@ -166,7 +166,7 @@ public final class SneakySoundClient implements ClientModInitializer {
                     if (chunk != null) cache.chunk(chunk.hash, chunk.index, chunk.count, chunk.data, connection);
                 }
                 case PLAY -> Playback.start(in.readLong(), in.readUTF(), in.readLong(), in.readLong(),
-                        in.readFloat(), in.readBoolean(), connection);
+                        in.readFloat(), in.readBoolean(), connection, payload.receivedNanos());
                 case STOP -> Playback.stop(in.readLong());
                 default -> { } // unknown types are ignored
             }
@@ -226,9 +226,14 @@ public final class SneakySoundClient implements ClientModInitializer {
      * reach the next server after a disconnect or a transfer.
      */
     static void sendOn(Object connection, byte[] message) {
+        sendOn(connection, message, () -> true);
+    }
+
+    /** As {@link #sendOn(Object, byte[])}, and only if {@code still} says so when it goes. */
+    static void sendOn(Object connection, byte[] message, java.util.function.BooleanSupplier still) {
         SoundPayload payload = new SoundPayload(message);
         Minecraft.getInstance().execute(() -> {
-            if (connection != null && Minecraft.getInstance().getConnection() == connection) ClientPlayNetworking.send(payload);
+            if (connection != null && Minecraft.getInstance().getConnection() == connection && still.getAsBoolean()) ClientPlayNetworking.send(payload);
         });
     }
 }

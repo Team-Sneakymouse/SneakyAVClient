@@ -15,12 +15,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -31,12 +33,16 @@ import java.util.concurrent.atomic.AtomicLong;
  * size the OFFER gave. Chunks are written to a temp file as they come, in order, with the hash worked out on the way,
  * so a download holds one chunk in memory at a time. Every chunk waiting for the IO thread counts against
  * {@link #MAX_QUEUED_BYTES}, at least {@link #MIN_CHUNK_CHARGE} each, so tiny chunks can't pile up either. A download
- * with no chunk for {@link #IDLE_NANOS} gives up its slot. A verified file counts only while it's still where it was,
- * at the size it had.
+ * that takes no chunk for {@link #IDLE_NANOS} (checked now and then) gives up its slot. A download finishes only if no
+ * disconnect came since it was asked for. A verified file counts only while it's still where it was, at the size it
+ * had.
  *
  * <p>Only files this cache made (a hash and one of our extensions) are ever deleted. Temp files are made new, never
- * through a link, and a cache folder that is a link isn't written to. Files promised with HAVE or playing are kept for
- * a while ({@link #pin}); the quota counts downloads in progress at their offered size.
+ * through a link, and nothing is read, written or deleted while the cache folder is a link (checked before each
+ * operation). That keeps out mistakes and other programs' links, not a local attacker who can change the folder
+ * between the check and the use: such an attacker already runs as the player. Files promised with HAVE are kept for a
+ * while ({@link #pin}), and files playing for as long as they play ({@link #hold}); the quota counts downloads in
+ * progress at their offered size.
  */
 public final class FileCache {
 
@@ -68,20 +74,23 @@ public final class FileCache {
         final long size;
         final String ext;
         final Object connection;
+        /** The cache's generation when it was asked for: a disconnect since means it isn't kept. */
+        final int generation;
         int count = -1;
         int next;
         long written;
         MessageDigest digest;
         Path tmp;
         OutputStream out;
-        /** When it was asked for or last got a chunk; set on the network thread. */
+        /** When it was asked for or last took a chunk. */
         volatile long active = System.nanoTime();
 
-        Download(String hash, long size, String ext, Object connection) {
+        Download(String hash, long size, String ext, Object connection, int generation) {
             this.hash = hash;
             this.size = size;
             this.ext = ext;
             this.connection = connection;
+            this.generation = generation;
         }
     }
 
@@ -95,11 +104,13 @@ public final class FileCache {
     private final Map<String, Download> downloads = new ConcurrentHashMap<>();
     /** Hashes not to evict until the given System.nanoTime(). */
     private final Map<String, Long> pinned = new ConcurrentHashMap<>();
-    /** Goes up on every disconnect: an OFFER queued before one is for a connection that's gone. */
+    /** Hashes held by plays, and how many times. Guarded by this, as is deleting a file. */
+    private final Map<String, Integer> held = new HashMap<>();
+    /** Goes up on every disconnect: an OFFER queued or a download asked for before one is for a connection that's gone. */
     private volatile int generation;
     private final AtomicLong queuedBytes = new AtomicLong();
     private final AtomicLong queuedOffers = new AtomicLong();
-    private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
+    private final ScheduledExecutorService io = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "SneakySoundClient cache");
         t.setDaemon(true);
         return t;
@@ -116,6 +127,21 @@ public final class FileCache {
         this.maxCacheBytes = maxCacheBytes;
         this.idleNanos = idleNanos;
         io.execute(this::removeTemps);
+        long every = Math.max(1_000_000L, Math.min(idleNanos / 2, 5_000_000_000L));
+        io.scheduleWithFixedDelay(() -> {
+            try {
+                expire();
+            } catch (RuntimeException e) {
+                SneakySoundClient.LOGGER.warn("Could not expire downloads: {}", e.toString());
+            }
+        }, every, every, TimeUnit.NANOSECONDS);
+    }
+
+    /** Whether the cache folder is a link: then nothing is done in it. */
+    private boolean linked() {
+        if (!Files.isSymbolicLink(dir)) return false;
+        SneakySoundClient.LOGGER.warn("The cache folder {} is a link: not used", dir);
+        return true;
     }
 
     /** OFFER on {@code connection}: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
@@ -147,11 +173,8 @@ public final class FileCache {
                 SneakySoundClient.LOGGER.warn("Already downloading {} files: {} not asked for", MAX_DOWNLOADS, safeHash);
                 return;
             }
-            if (Files.isSymbolicLink(dir)) {
-                SneakySoundClient.LOGGER.warn("The cache folder {} is a link: nothing is downloaded into it", dir);
-                return;
-            }
-            Download download = new Download(safeHash, size, ext, connection);
+            if (linked()) return;
+            Download download = new Download(safeHash, size, ext, connection, asked);
             downloads.put(safeHash, download);
             if (evict(null) > maxCacheBytes) { // room for it before it comes, or no download
                 SneakySoundClient.LOGGER.warn("No room in the cache for {} ({} bytes): not asked for", safeHash, size);
@@ -188,6 +211,7 @@ public final class FileCache {
     }
 
     private boolean have(String hash, long size, String ext) {
+        if (linked()) return false;
         Stored stored = verified.get(hash);
         if (stored != null && stored.size == size && still(stored)) {
             if (stored.ours) touch(stored.path);
@@ -229,7 +253,6 @@ public final class FileCache {
         Download download = downloads.get(hash.toLowerCase());
         if (download == null || download.connection != connection) return; // not asked for, or not here
         if (count <= 0 || index < 0 || index >= count || data.length > MAX_CHUNK_BYTES) return;
-        download.active = System.nanoTime();
         long charge = Math.max(data.length, MIN_CHUNK_CHARGE);
         if (queuedBytes.addAndGet(charge) > MAX_QUEUED_BYTES) {
             queuedBytes.addAndGet(-charge);
@@ -265,6 +288,7 @@ public final class FileCache {
             discard(d);
             return;
         }
+        if (Files.isSymbolicLink(dir)) throw new IOException("the cache folder is a link");
         if (d.out == null) {
             Files.createDirectories(dir);
             if (Files.isSymbolicLink(dir)) throw new IOException("the cache folder is a link");
@@ -275,33 +299,59 @@ public final class FileCache {
         d.out.write(data);
         d.digest.update(data);
         d.written += data.length;
+        d.active = System.nanoTime(); // only a chunk taken counts as progress
         if (++d.next < count) return;
         d.out.close();
         d.out = null;
-        downloads.remove(d.hash, d);
         if (d.written != d.size || !HexFormat.of().formatHex(d.digest.digest()).equals(d.hash)) {
             SneakySoundClient.LOGGER.warn("Downloaded file {} failed its hash check", d.hash);
-            Files.deleteIfExists(d.tmp);
+            discard(d);
             return;
         }
         Path file = path(d.hash, d.ext);
-        try {
-            Files.move(d.tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(d.tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        // kept only if no disconnect came since it was asked for: checked and stored in one step with clearPartials
+        synchronized (this) {
+            if (d.generation != generation || downloads.get(d.hash) != d) {
+                discard(d);
+                return;
+            }
+            downloads.remove(d.hash, d);
+            try {
+                Files.move(d.tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(d.tmp, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            verified.put(d.hash, new Stored(file, d.size, true));
+            pin(d.hash, PROMISED_NANOS);
         }
-        verified.put(d.hash, new Stored(file, d.size, true));
-        pin(d.hash, PROMISED_NANOS);
         reply.send(d.connection, SneakySoundClient.HAVE, d.hash);
         evict(file);
     }
 
     /** Drops downloads in progress (a disconnect): a server sends what it was sending again when asked again. */
     public void clearPartials() {
-        generation++;
-        List<Download> gone = new ArrayList<>(downloads.values());
-        downloads.clear();
+        List<Download> gone;
+        synchronized (this) {
+            generation++;
+            gone = new ArrayList<>(downloads.values());
+            downloads.clear();
+        }
         io.execute(() -> gone.forEach(this::discard));
+    }
+
+    /**
+     * The verified file, kept from now until {@link #release}: eviction leaves it alone. Null if it isn't here (yet, or
+     * any more); then there's nothing to release.
+     */
+    public synchronized Path hold(String hash) {
+        if (Files.isSymbolicLink(dir)) return null;
+        Path file = file(hash);
+        if (file != null) held.merge(hash, 1, Integer::sum);
+        return file;
+    }
+
+    public synchronized void release(String hash) {
+        held.computeIfPresent(hash, (h, n) -> n > 1 ? n - 1 : null);
     }
 
     /** The verified file, in the cache or a music folder, or null if it isn't here (yet, or any more). */
@@ -341,7 +391,7 @@ public final class FileCache {
     private long evict(Path keep) {
         long total = 0;
         for (Download d : downloads.values()) total += d.size;
-        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return total;
+        if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return total;
         List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
             for (Path file : stream) {
@@ -358,16 +408,20 @@ public final class FileCache {
         for (Path file : files) {
             if (total <= maxCacheBytes) break;
             String name = file.getFileName().toString();
-            if (file.equals(keep) || isPinned(name.substring(0, name.indexOf('.')), now)) continue;
+            String hash = name.substring(0, name.indexOf('.'));
+            if (file.equals(keep)) continue;
             long size = size(file);
-            try {
-                Files.deleteIfExists(file);
-            } catch (IOException e) {
-                SneakySoundClient.LOGGER.warn("Could not remove {} from the cache: {}", file.getFileName(), e.toString());
-                continue;
+            synchronized (this) { // a play can't take hold of it between the check and the delete
+                if (isPinned(hash, now) || held.containsKey(hash)) continue;
+                try {
+                    Files.deleteIfExists(file);
+                } catch (IOException e) {
+                    SneakySoundClient.LOGGER.warn("Could not remove {} from the cache: {}", file.getFileName(), e.toString());
+                    continue;
+                }
+                verified.values().removeIf(s -> s.path.equals(file));
             }
             total -= size;
-            verified.values().removeIf(s -> s.path.equals(file));
         }
         return total;
     }
@@ -398,7 +452,7 @@ public final class FileCache {
 
     /** Half-written downloads left by a crash: ours only. */
     private void removeTemps() {
-        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
+        if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
             for (Path file : stream) {
                 if (TEMP.matcher(file.getFileName().toString()).matches()) Files.deleteIfExists(file);

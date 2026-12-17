@@ -18,19 +18,18 @@ public final class Karaoke {
     public static synchronized void onMicFrame(short[] audio) {
         Playback play = Playback.karaoke();
         if (play == null || audio == null || audio.length != Playback.FRAME) return;
-        if (!SneakySoundClient.CLOCK.isSynced()) return;
         try {
             if (encoder == null || encoderPlayId != play.playId) {
                 encoder = new OpusEncoder(48_000, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
                 encoder.setBitrate(64_000);
                 encoderPlayId = play.playId;
             }
-            long trackSample = play.positionAt(SneakySoundClient.CLOCK.serverNow())
+            long trackSample = play.positionAt(System.nanoTime())
                     - Config.karaokeLatencyMs * 48L - Playback.FRAME;
             int len = encoder.encode(audio, 0, Playback.FRAME, OUT, 0, OUT.length);
             if (len <= 0) return;
             byte[] opus = java.util.Arrays.copyOf(OUT, len);
-            SneakySoundClient.sendOn(play.connection, SneakySoundClient.bytes(SneakySoundClient.VOCAL, out -> {
+            play.sendWhileCurrent(SneakySoundClient.bytes(SneakySoundClient.VOCAL, out -> {
                 out.writeLong(play.playId);
                 out.writeLong(trackSample);
                 out.writeShort(opus.length);

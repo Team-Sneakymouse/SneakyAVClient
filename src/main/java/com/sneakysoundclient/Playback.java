@@ -12,24 +12,34 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
-import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
- * One PLAY: waits for the file, decodes it and feeds 960-sample frames to SVC, paced by the synced server clock. Plays
- * run on a few shared threads. A PLAY with a volume that isn't above 0, a negative start or a start further ahead than
- * {@link #HORIZON_NANOS} is turned down, and one whose file, clock and decoding aren't ready {@link #PREPARE_NANOS}
- * after it arrived gives up.
+ * One PLAY: waits for the file, decodes it and feeds 960-sample frames to SVC. Plays run on a few shared threads. A PLAY
+ * with a volume that isn't above 0, a bad start or a start further ahead than {@link #HORIZON_NANOS} from its arrival
+ * is turned down, and one whose file, clock and decoding aren't ready {@link #PREPARE_NANOS} after it arrived gives up,
+ * whether or not a thread has picked it up yet.
+ *
+ * <p>Timing is on this client's own monotonic clock: the server clock is read once, to turn the PLAY's start into a
+ * local time, and clock changes after that don't move the track. Every wait is bounded.
  *
  * <p>Files are decoded on one thread, once however many plays want them at the same time; a decode nobody waits for
- * any more (STOP, a timeout, a disconnect) is cancelled, queued or running, and its audio let go.
+ * any more (STOP, a timeout, a disconnect) is cancelled, queued or running, and its audio let go. The file is held in
+ * the cache from the moment it's found until the play ends.
  *
  * <p>A karaoke play tells the server STARTED when its first frame of the track goes out (from then on the singer's mic
- * is forwarded, while the track is audible), or FAILED with a reason if it can't play.
+ * is forwarded, while frames of the track keep going out), or FAILED with a reason if it can't play, once, whichever
+ * comes first; a play that ends before its first frame without a STOP says FAILED. What it sends is checked again when
+ * it actually goes: nothing goes for a play stopped meanwhile.
  */
 public final class Playback implements Runnable {
 
@@ -38,20 +48,33 @@ public final class Playback implements Runnable {
     private static final long LEAD_NANOS = 40_000_000L; // frames are handed to voice chat this early
     static final long PREPARE_NANOS = 30_000_000_000L;
     static final long HORIZON_NANOS = 30_000_000_000L;
+    /** The mic counts for karaoke only while a frame of the track went out this recently. */
+    static final long AUDIBLE_NANOS = 100_000_000L;
+    /** A start further back than the longest track (and a minute) is turned down, so positions can't overflow. */
+    private static final long MAX_PAST_NANOS = (AudioDecoder.MAX_SECONDS + 60L) * 1_000_000_000L;
     static final float MAX_VOLUME = 8f;
     private static final int PLAYERS = 4;
     private static final Map<Long, Playback> ACTIVE = new ConcurrentHashMap<>();
-    /** Sends STARTED and FAILED; tests catch them here. */
-    static volatile BiConsumer<Object, byte[]> send = SneakySoundClient::sendOn;
+
+    /** Sends a message for a play once {@code still} says it's still wanted, at the moment it goes. Tests catch them here. */
+    interface Sender {
+        void send(Object connection, byte[] message, BooleanSupplier still);
+    }
+
+    static volatile Sender send = SneakySoundClient::sendOn;
     /** Decodes by file, while some play wants them. Guarded by itself. */
     private static final Map<Path, Decode> DECODES = new HashMap<>();
     private static final ExecutorService DECODER = Executors.newSingleThreadExecutor(r -> daemon(r, "SneakySoundClient decode"));
-    private static final ExecutorService PLAYING = new ThreadPoolExecutor(PLAYERS, PLAYERS, 0L, TimeUnit.MILLISECONDS,
+    private static final ThreadPoolExecutor PLAYING = new ThreadPoolExecutor(PLAYERS, PLAYERS, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(16), r -> {
                 Thread t = daemon(r, "SneakySoundClient play");
                 t.setPriority(Thread.MAX_PRIORITY);
                 return t;
             });
+    /** Gives up on plays not ready in time, whether a play thread has them yet or not. */
+    private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "SneakySoundClient play timer"));
+
+    private static final int PREPARING = 0, READY = 1, EXPIRED = 2;
 
     final long playId;
     final String hash;
@@ -61,12 +84,21 @@ public final class Playback implements Runnable {
     final boolean karaoke;
     /** The connection the PLAY came on: VOCAL, STARTED and FAILED for it go there only. */
     final Object connection;
-    /** When the PLAY arrived: the time to get ready counts from here. */
+    /** When the PLAY arrived (System.nanoTime()): the time to get ready and the horizon count from here. */
     private final long received;
     private volatile boolean stopped;
-    /** Set while frames of the track go out, so the mic is forwarded only while the singer hears it. */
-    private volatile boolean playing;
+    /** Getting ready, ready (it plays), or out of time. */
+    private final AtomicInteger state = new AtomicInteger(PREPARING);
+    /** STARTED or FAILED went to the server. */
+    private final AtomicBoolean reported = new AtomicBoolean();
+    /** What it's waiting for, to say why if it runs out of time. */
+    private volatile String waitingFor = "too many tracks playing at once";
+    /** The local time the PLAY's start is at; set once the clock is synced. */
+    private volatile long localStart;
+    /** When the last frame of the track went to voice chat (System.nanoTime()), or 0 before the first. */
+    private volatile long lastFrame;
     private volatile Thread thread;
+    private volatile ScheduledFuture<?> expiry;
 
     private Playback(long playId, String hash, long startServerNanos, long fromSample, float volume, boolean karaoke,
                      Object connection, long received) {
@@ -86,9 +118,10 @@ public final class Playback implements Runnable {
         return t;
     }
 
+    /** A PLAY that arrived at {@code receivedNanos} (System.nanoTime()). */
     public static void start(long playId, String hash, long startServerNanos, long fromSample, float volume,
-                             boolean karaoke, Object connection) {
-        Playback playback = new Playback(playId, hash, startServerNanos, fromSample, volume, karaoke, connection, System.nanoTime());
+                             boolean karaoke, Object connection, long receivedNanos) {
+        Playback playback = new Playback(playId, hash, startServerNanos, fromSample, volume, karaoke, connection, receivedNanos);
         String wrong = !(volume > 0 && volume <= MAX_VOLUME) ? "it came with volume " + volume
                 : fromSample < 0 ? "it came with a negative start"
                 : !playback.hash.matches("[0-9a-f]{64}") ? "it came with no proper hash"
@@ -100,11 +133,14 @@ public final class Playback implements Runnable {
         }
         Playback old = ACTIVE.put(playId, playback);
         if (old != null) old.stop();
+        long left = receivedNanos + PREPARE_NANOS - System.nanoTime();
+        playback.expiry = TIMER.schedule(playback::expire, Math.max(0, left), TimeUnit.NANOSECONDS);
         try {
             PLAYING.execute(playback);
         } catch (RejectedExecutionException e) {
             ACTIVE.remove(playId, playback);
             playback.fail("too many tracks playing at once");
+            playback.stop();
         }
     }
 
@@ -120,15 +156,41 @@ public final class Playback implements Runnable {
 
     private void stop() {
         stopped = true;
-        playing = false;
+        ScheduledFuture<?> e = expiry;
+        if (e != null) e.cancel(false);
+        PLAYING.remove(this); // still queued: never runs
         Thread t = thread;
         if (t != null) LockSupport.unpark(t);
     }
 
-    /** The karaoke play whose track is audible right now, if any. */
+    /** Not ready in time: said once, whether a play thread had it yet or not. */
+    private void expire() {
+        if (!state.compareAndSet(PREPARING, EXPIRED)) return;
+        fail(waitingFor);
+        ACTIVE.remove(playId, this);
+        stop();
+    }
+
+    /** Still the play under its id and not stopped. */
+    private boolean current() {
+        return !stopped && ACTIVE.get(playId) == this;
+    }
+
+    /** The karaoke play whose track is audible right now (a frame went out lately), if any. */
     static Playback karaoke() {
-        for (Playback p : ACTIVE.values()) if (p.karaoke && p.playing && !p.stopped) return p;
+        long now = System.nanoTime();
+        for (Playback p : ACTIVE.values()) if (p.karaoke && p.audible(now)) return p;
         return null;
+    }
+
+    boolean audible(long now) {
+        long last = lastFrame;
+        return last != 0 && now - last <= AUDIBLE_NANOS && current();
+    }
+
+    /** Sends a VOCAL (or another message) for this play: it goes only if the play is still current then. */
+    void sendWhileCurrent(byte[] message) {
+        send.send(connection, message, this::current);
     }
 
     /** Plays waiting or playing. For tests. */
@@ -136,93 +198,116 @@ public final class Playback implements Runnable {
         return ACTIVE.size();
     }
 
-    /** Couldn't play: logged, and for karaoke the server is told, so it ends the karaoke and unmutes the singer. */
+    /**
+     * Couldn't play: logged, and for karaoke the server is told once (it ends the karaoke and unmutes the singer),
+     * unless STARTED went first or the server stopped it.
+     */
     private void fail(String reason) {
-        if (stopped) return; // the server stopped it: nothing to tell
+        if (stopped || !reported.compareAndSet(false, true)) return;
         SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
-        if (karaoke) send.accept(connection, SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
+        if (karaoke) send.send(connection, SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
             out.writeLong(playId);
             out.writeUTF(reason);
-        }));
+        }), () -> true);
     }
 
-    /** Track position (48 kHz samples) at the given server time. */
-    long positionAt(long serverNanos) {
-        return fromSample + Math.floorDiv((serverNanos - startServerNanos) * 48L, 1_000_000L); // 48 samples per ms
+    /**
+     * Track position (48 kHz samples) at a local time, once the start is known. Overflow-safe: the start is within
+     * {@link #MAX_PAST_NANOS} of now, and {@code fromSample} is within the track.
+     */
+    long positionAt(long localNanos) {
+        return fromSample + Math.floorDiv((localNanos - localStart) * 48L, 1_000_000L); // 48 samples per ms
     }
 
-    private long serverTimeOf(long sample) {
-        return startServerNanos + (sample - fromSample) * 1_000_000_000L / AudioDecoder.RATE;
+    private long localTimeOf(long sample) {
+        return localStart + (sample - fromSample) * 1_000_000_000L / AudioDecoder.RATE;
     }
 
     @Override
     public void run() {
+        if (stopped || state.get() != PREPARING) return;
         thread = Thread.currentThread();
         Decode decode = null;
+        Pcm pcm = null;
         try {
-            long deadline = received + PREPARE_NANOS;
             Clock clock = SneakySoundClient.CLOCK;
-            // Wait for the file (PLAY may arrive before the last CHUNK) and for a clock sample, not for ever.
+            // Wait for the file (PLAY may arrive before the last CHUNK) and for a clock sample, until STOP or expiry.
             Path file;
-            while ((file = SneakySoundClient.cache.file(hash)) == null || !clock.isSynced()) {
+            while ((file = SneakySoundClient.cache.hold(hash)) == null || !clock.isSynced()) {
+                if (file != null) SneakySoundClient.cache.release(hash);
+                waitingFor = file == null ? "the track isn't here" : "no clock from the server";
                 if (stopped) return;
-                if (System.nanoTime() > deadline) {
-                    fail(file == null ? "the track isn't here" : "no clock from the server");
-                    return;
-                }
                 LockSupport.parkNanos(50_000_000L);
             }
-            if (startServerNanos - clock.serverNow() > HORIZON_NANOS) {
-                fail("it starts too far ahead");
-                return;
-            }
-            decode = Decode.join(file);
-            Pcm pcm = decode.await(this, deadline);
-            if (pcm == null) return;
-            SneakySoundClient.LOGGER.info("Playing {} from sample {}{}", file.getFileName(), fromSample, karaoke ? " (karaoke)" : "");
-            VoiceOutput output = VoiceOutput.get();
-            Consumer<short[]> channel = output == null ? null : output.openChannel();
-            if (channel == null) {
-                fail("Simple Voice Chat isn't running");
-                return;
-            }
-            SneakySoundClient.cache.pin(hash, (long) pcm.length * 1_000_000_000L / AudioDecoder.RATE + 60_000_000_000L);
-
-            long next = Math.max(fromSample, positionAt(clock.serverNow()));
-            while (!stopped && next < pcm.length) {
-                long due = serverTimeOf(next);
-                long now = clock.serverNow();
-                if (now - due > LATE_NANOS) {
-                    next = positionAt(now); // late: skip ahead, never drift
-                    continue;
+            try {
+                // the only use of the server clock: where the start is on ours
+                long ahead = Math.subtractExact(startServerNanos, clock.serverNow());
+                long now = System.nanoTime();
+                if (ahead > HORIZON_NANOS - (now - received)) {
+                    fail("it starts too far ahead");
+                    return;
                 }
-                // Hand frames over a little early: if voice chat's queue ever runs dry it inserts 100 ms of silence
-                // and this play stays that much later for good. The lead is a constant delay, covered by
-                // karaoke-latency-ms. STOP wakes it.
-                if (due - LEAD_NANOS > now) {
-                    LockSupport.parkNanos(due - LEAD_NANOS - now);
-                    continue;
+                if (ahead < -MAX_PAST_NANOS) {
+                    fail("it started too long ago");
+                    return;
                 }
-                short[] frame = new short[FRAME];
-                for (int i = 0; i < FRAME; i++) {
-                    long s = next + i;
-                    float v = s < pcm.length ? pcm.get((int) s) * volume : 0;
-                    frame[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, v));
-                }
-                channel.accept(frame);
-                if (!playing && !stopped) {
-                    playing = true;
-                    if (karaoke) send.accept(connection, SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)));
-                }
-                next += FRAME;
+                localStart = now + ahead;
+                waitingFor = "the track took too long to load";
+                decode = Decode.join(file);
+                pcm = decode.await(this);
+                if (pcm == null || !state.compareAndSet(PREPARING, READY)) return;
+                play(file, pcm);
+            } finally {
+                SneakySoundClient.cache.release(hash);
             }
         } catch (Exception e) {
             fail("playback failed: " + e.getClass().getSimpleName());
         } finally {
-            playing = false;
             thread = null;
             if (decode != null) decode.leave();
+            if (karaoke) fail("the track ended before it played"); // nothing if STARTED or FAILED went, or STOP came
             ACTIVE.remove(playId, this);
+            ScheduledFuture<?> e = expiry;
+            if (e != null) e.cancel(false);
+        }
+    }
+
+    private void play(Path file, Pcm pcm) {
+        if (fromSample >= pcm.length) return; // past the end: nothing to play
+        SneakySoundClient.LOGGER.info("Playing {} from sample {}{}", file.getFileName(), fromSample, karaoke ? " (karaoke)" : "");
+        VoiceOutput output = VoiceOutput.get();
+        Consumer<short[]> channel = output == null ? null : output.openChannel();
+        if (channel == null) {
+            fail("Simple Voice Chat isn't running");
+            return;
+        }
+        long next = Math.max(fromSample, positionAt(System.nanoTime()));
+        while (!stopped && next < pcm.length) {
+            long due = localTimeOf(next);
+            long now = System.nanoTime();
+            if (now - due > LATE_NANOS) {
+                next = positionAt(now); // late: skip ahead, never drift
+                continue;
+            }
+            // Hand frames over a little early: if voice chat's queue ever runs dry it inserts 100 ms of silence and
+            // this play stays that much later for good. The lead is a constant delay, covered by karaoke-latency-ms.
+            // STOP wakes it; the wait is at most until the frame is due, within the horizon.
+            if (due - LEAD_NANOS > now) {
+                LockSupport.parkNanos(due - LEAD_NANOS - now);
+                continue;
+            }
+            short[] frame = new short[FRAME];
+            for (int i = 0; i < FRAME; i++) {
+                long s = next + i;
+                float v = s < pcm.length ? pcm.get((int) s) * volume : 0;
+                frame[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, v));
+            }
+            channel.accept(frame);
+            lastFrame = System.nanoTime();
+            if (karaoke && !stopped && reported.compareAndSet(false, true)) {
+                sendWhileCurrent(SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)));
+            }
+            next += FRAME;
         }
     }
 
@@ -276,18 +361,13 @@ public final class Playback implements Runnable {
             }
         }
 
-        /** The audio; null if {@code play} stopped or failed (it's told why) first. */
-        Pcm await(Playback play, long deadline) {
+        /** The audio; null if {@code play} stopped, ran out of time or failed (it's told why) first. */
+        Pcm await(Playback play) {
             while (!play.stopped) {
-                long left = deadline - System.nanoTime();
-                if (left <= 0) {
-                    play.fail("the track took too long to load");
-                    return null;
-                }
                 try {
-                    return result.get(Math.min(left, 50_000_000L), TimeUnit.NANOSECONDS);
+                    return result.get(50_000_000L, TimeUnit.NANOSECONDS);
                 } catch (TimeoutException ignored) {
-                    // check for STOP, then wait on
+                    // check for STOP or expiry, then wait on
                 } catch (CancellationException e) {
                     return null;
                 } catch (ExecutionException e) {

@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -255,5 +256,60 @@ class FileCacheTest {
         cache.awaitIdle();
         assertEquals(2, replies.size(), "no WANT: 3000 pinned + 2500 is over 5000");
         assertTrue(Files.exists(dir.resolve(HASH + ".ogg")));
+    }
+
+    @Test
+    void aFileHeldByAPlayIsNeverEvictedUntilReleased(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir, 5000);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.awaitIdle();
+        assertEquals(dir.resolve(HASH + ".ogg"), cache.hold(HASH));
+        java.lang.reflect.Field pinned = FileCache.class.getDeclaredField("pinned");
+        pinned.setAccessible(true);
+        ((Map<?, ?>) pinned.get(cache)).clear(); // the HAVE pin ran out: only the hold keeps it
+        byte[] second = Arrays.copyOf(FILE, 2500);
+        second[0] = 1;
+        String secondHash = sha256(second);
+        cache.offer(secondHash, second.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertTrue(Files.exists(dir.resolve(HASH + ".ogg")), "held: kept over the quota");
+        assertEquals(2, replies.size(), "so no room, no WANT");
+        cache.release(HASH);
+        ask(cache, second, secondHash, CONNECTION);
+        assertFalse(Files.exists(dir.resolve(HASH + ".ogg")), "released: it can go");
+        assertEquals(null, cache.hold(HASH));
+    }
+
+    @Test
+    void aDownloadFinishedAfterADisconnectIsNotKept(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.clearPartials(); // before the IO thread may have stored it
+        cache.awaitIdle();
+        if (cache.file(HASH) == null) {
+            assertFalse(Files.exists(dir.resolve(HASH + ".ogg")));
+            assertTrue(replies.stream().noneMatch(r -> r.startsWith("HAVE")));
+        } else {
+            assertTrue(replies.contains("HAVE " + HASH + "@first"), "stored before the disconnect: then it's whole and told");
+        }
+    }
+
+    @Test
+    void anAbandonedDownloadExpiresOnItsOwnAndRepeatsDontKeepItAlive(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir, FileCache.DEFAULT_MAX_CACHE_BYTES, 200_000_000L);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+        for (int i = 0; i < 10; i++) { // a repeat of chunk 0 is no progress
+            Thread.sleep(50);
+            cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+        }
+        Thread.sleep(250); // no OFFER meanwhile: the timer expires it
+        cache.chunk(HASH, 1, 3, Arrays.copyOfRange(FILE, 1000, 2000), CONNECTION);
+        cache.chunk(HASH, 2, 3, Arrays.copyOfRange(FILE, 2000, 3000), CONNECTION);
+        cache.awaitIdle();
+        assertEquals(null, cache.file(HASH));
+        assertTrue(replies.stream().noneMatch(r -> r.startsWith("HAVE")));
     }
 }
