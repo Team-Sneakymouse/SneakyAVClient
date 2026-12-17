@@ -98,7 +98,8 @@ public final class FileCache {
     /** OFFER on {@code connection}: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
     public void offer(String hash, long size, String ext, Object connection) {
         String safeHash = hash.toLowerCase();
-        if (!safeHash.matches("[0-9a-f]{64}") || !ext.matches("[a-z0-9]{1,8}") || size < 0 || size > MAX_FILE_BYTES) return;
+        // only the types a server sends, so a cached file can't be named like a temp file the quota skips
+        if (!safeHash.matches("[0-9a-f]{64}") || !(ext.equals("ogg") || ext.equals("wav")) || size < 0 || size > MAX_FILE_BYTES) return;
         if (queuedOffers.incrementAndGet() > MAX_QUEUED_OFFERS) {
             queuedOffers.decrementAndGet();
             return;

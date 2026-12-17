@@ -166,4 +166,12 @@ class FileCacheTest {
             assertEquals(0, files.count());
         }
     }
+
+    @Test
+    void onlyOggAndWavAreTaken(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        cache.offer(HASH, FILE.length, "part", CONNECTION);
+        cache.awaitIdle();
+        assertTrue(replies.isEmpty());
+    }
 }
