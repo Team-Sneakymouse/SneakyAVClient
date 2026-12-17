@@ -31,8 +31,12 @@ public final class SvcPlugin implements VoicechatPlugin {
         registration.registerEvent(ClientVoicechatConnectionEvent.class, e -> {
             if (e.isConnected()) install(e.getVoicechat());
         });
-        // Own mic PCM, 960 samples per 20 ms. Read only: the frame is not modified.
-        registration.registerEvent(ClientSoundEvent.class, e -> Karaoke.onMicFrame(e.getRawAudio()));
+        // Own mic PCM, 960 samples per 20 ms, as SVC is about to send it. Read only: the frame is not modified. SVC
+        // calls listeners highest priority first and stops at the first that cancels: at the lowest priority we see
+        // the frame last, with others' changes, and not at all if one of them cancelled it (SVC then sends nothing).
+        registration.registerEvent(ClientSoundEvent.class, e -> {
+            if (!e.isCancelled()) Karaoke.onMicFrame(e.getRawAudio());
+        }, Integer.MIN_VALUE);
     }
 
     private static void install(VoicechatClientApi api) {
