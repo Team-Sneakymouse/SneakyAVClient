@@ -2,6 +2,8 @@ package com.sneakysoundclient;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -45,7 +47,18 @@ public final class SneakySoundClient implements ClientModInitializer {
 
         PayloadTypeRegistry.serverboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
-        ClientPlayNetworking.registerGlobalReceiver(SoundPayload.TYPE, (payload, context) -> receive(payload.data()));
+        ClientPlayNetworking.registerGlobalReceiver(SoundPayload.TYPE, (payload, context) -> receive(payload));
+
+        // HELLO in configuration too, so a server that knows it sees the mod before the player joins. Old servers ignore
+        // it; the play-phase HELLO below still covers them.
+        PayloadTypeRegistry.serverboundConfiguration().register(SoundPayload.TYPE, SoundPayload.CODEC);
+        ClientConfigurationConnectionEvents.START.register((handler, client) -> {
+            try {
+                ClientConfigurationNetworking.send(new SoundPayload(helloBytes()));
+            } catch (RuntimeException e) {
+                LOGGER.debug("No configuration HELLO: {}", e.toString());
+            }
+        });
 
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             welcomed = false;
@@ -85,15 +98,24 @@ public final class SneakySoundClient implements ClientModInitializer {
     }
 
     private static void sendHello() {
-        String version = FabricLoader.getInstance().getModContainer(MOD_ID)
-                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
-        send(HELLO, out -> {
+        send(new SoundPayload(helloBytes()));
+    }
+
+    private static byte[] helloBytes() {
+        return helloBytes(FabricLoader.getInstance().getModContainer(MOD_ID)
+                .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("unknown"));
+    }
+
+    /** HELLO: the same bytes in the configuration and play phases. */
+    static byte[] helloBytes(String version) {
+        return bytes(HELLO, out -> {
             out.writeInt(PROTOCOL);
             out.writeUTF(version);
         });
     }
 
-    private static void receive(byte[] data) {
+    private static void receive(SoundPayload payload) {
+        byte[] data = payload.data();
         if (data.length == 0) return;
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
             switch (in.readUnsignedByte()) {
@@ -105,7 +127,7 @@ public final class SneakySoundClient implements ClientModInitializer {
                     fastPings = 5;
                     nextPingNanos = 0;
                 }
-                case PONG -> CLOCK.onPong(in.readLong(), in.readLong());
+                case PONG -> CLOCK.onPong(in.readLong(), in.readLong(), payload.receivedNanos());
                 case OFFER -> cache.offer(in.readUTF(), in.readLong(), in.readUTF());
                 case CHUNK -> {
                     String hash = in.readUTF();
@@ -131,6 +153,18 @@ public final class SneakySoundClient implements ClientModInitializer {
 
     /** Sends one serverbound message; safe from any thread (hops to the client thread). */
     public static void send(int type, Writer writer) {
+        send(new SoundPayload(bytes(type, writer)));
+    }
+
+    private static void send(SoundPayload payload) {
+        Minecraft.getInstance().execute(() -> {
+            // No canSend() check: a Bukkit server may not announce the channel before our HELLO
+            if (Minecraft.getInstance().getConnection() != null) ClientPlayNetworking.send(payload);
+        });
+    }
+
+    /** A message: the type byte, then what {@code writer} writes. */
+    static byte[] bytes(int type, Writer writer) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DataOutputStream out = new DataOutputStream(bytes)) {
             out.writeByte(type);
@@ -138,11 +172,7 @@ public final class SneakySoundClient implements ClientModInitializer {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
-        SoundPayload payload = new SoundPayload(bytes.toByteArray());
-        Minecraft.getInstance().execute(() -> {
-            // No canSend() check: a Bukkit server may not announce the channel before our HELLO
-            if (Minecraft.getInstance().getConnection() != null) ClientPlayNetworking.send(payload);
-        });
+        return bytes.toByteArray();
     }
 
     static void sendHash(int type, String hash) {

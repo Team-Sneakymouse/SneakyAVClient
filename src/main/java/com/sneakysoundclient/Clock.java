@@ -12,8 +12,8 @@ public final class Clock {
     private volatile long offset;
     private volatile boolean synced;
 
-    public synchronized void onPong(long clientNanos, long serverNanos) {
-        long now = System.nanoTime();
+    /** A PONG that arrived at {@code now} (our {@link System#nanoTime()}). */
+    public synchronized void onPong(long clientNanos, long serverNanos, long now) {
         long rtt = now - clientNanos;
         if (rtt < 0) return;
         rtts[next] = rtt;

@@ -1,13 +1,14 @@
 # SneakySoundClient
 
-Optional Fabric client mod (Minecraft 26.2) for the SneakySendSound server plugin. Protocol:
+Optional Fabric client mod (Minecraft 26.2, 26.3 and 26.4: one jar) for the SneakySendSound server plugin. Protocol:
 [`SneakySendSound/docs/companion-protocol.md`](https://github.com/Team-Sneakymouse/SneakySendSound/blob/main/docs/companion-protocol.md) (channel
 `sneakysendsound:v1`, version 1).
 
 What it does:
 
-- Says `HELLO` on join and keeps a server clock offset (PING every 2 s, 5 quick ones after `WELCOME`, lowest RTT of
-  the last 10).
+- Says `HELLO` during configuration (so a current server knows about the mod before the player spawns) and again on
+  join until `WELCOME` (for older servers), and keeps a server clock offset (PING every 2 s, 5 quick ones after
+  `WELCOME`, lowest RTT of the last 10; PONGs are timed when they arrive on the network thread).
 - Caches offered sound files in `<gameDir>/sneakysendsound-cache/<sha256>.<ext>` and only downloads (`WANT`) what it
   doesn't already have.
 - On `PLAY`, decodes the file (ogg via JOrbis, bundled; wav via javax.sound), downmixes to 48 kHz mono and plays it
@@ -36,4 +37,14 @@ Java 25:
 ./gradlew build
 ```
 
-The jar is `build/libs/sneakysoundclient-<version>.jar`.
+The jar is `build/libs/sneakysoundclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
+(`fabric.mod.json`: `>=26.2 <26.5-`). The mod uses no mixins, and Minecraft 26.x isn't obfuscated, so the same classes
+work on each; compiling against a newer version gives byte-identical classes. Check a new version the same way before
+widening the range, for example:
+
+```
+./gradlew build -Pminecraft_version=26.4 -Pfabric_api_version=0.169.2+26.4
+```
+
+Building for 26.4 needs Loom 1.19.7 and Gradle 9.8 (set in `build.gradle` and the wrapper). If a version ever needs
+different code, build one jar per version from branches with their own `minecraft_version` and range.
