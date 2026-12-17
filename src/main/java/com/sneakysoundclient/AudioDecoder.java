@@ -17,22 +17,40 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** Decodes a cached ogg/wav to 48 kHz mono 16-bit PCM. */
+/**
+ * Decodes a cached ogg/wav to 48 kHz mono 16-bit PCM. Files over {@link #MAX_SECONDS} long, or with a sample rate or
+ * channel count outside what real audio uses, are turned down before they can take much memory.
+ */
 public final class AudioDecoder {
 
     public static final int RATE = 48_000;
+    /** The server's own default limit (audio.max-seconds). */
+    static final int MAX_SECONDS = 600;
+    static final int MIN_RATE = 8_000;
+    static final int MAX_RATE = 192_000;
+    static final int MAX_CHANNELS = 8;
 
     public static short[] decode(Path file) throws IOException {
+        return decode(file, MAX_SECONDS);
+    }
+
+    static short[] decode(Path file, int maxSeconds) throws IOException {
+        if (Files.size(file) > FileCache.MAX_FILE_BYTES) throw new IOException("too big");
         byte[] bytes = Files.readAllBytes(file);
         String name = file.getFileName().toString();
-        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".wav") ? decodeWav(bytes) : decodeOgg(bytes);
+        return name.toLowerCase(java.util.Locale.ROOT).endsWith(".wav") ? decodeWav(bytes, maxSeconds) : decodeOgg(bytes, maxSeconds);
+    }
+
+    private static void check(int channels, float rate) throws IOException {
+        if (channels < 1 || channels > MAX_CHANNELS) throw new IOException(channels + " channels");
+        if (!(rate >= MIN_RATE && rate <= MAX_RATE)) throw new IOException("sample rate " + rate);
     }
 
     /**
      * Ogg Vorbis through JOrbis, the same pure-Java decoder the server uses. Not stb_vorbis: Minecraft's LWJGL allocates
      * its output on a different heap than LibCStdlib.free releases, which corrupted the native heap and crashed the game.
      */
-    private static short[] decodeOgg(byte[] bytes) throws IOException {
+    private static short[] decodeOgg(byte[] bytes, int maxSeconds) throws IOException {
         SyncState sync = new SyncState();
         sync.init();
         StreamState stream = new StreamState();
@@ -75,7 +93,8 @@ public final class AudioDecoder {
                 }
             }
             int channels = info.channels;
-            if (channels < 1 || info.rate < 1) throw new IOException("broken Vorbis header");
+            check(channels, info.rate);
+            long maxSamples = (long) maxSeconds * info.rate;
             dsp.synthesis_init(info);
             block.init(dsp);
             short[] out = new short[1 << 16];
@@ -96,6 +115,7 @@ public final class AudioDecoder {
                         if (block.synthesis(packet) == 0) dsp.synthesis_blockin(block);
                         int samples;
                         while ((samples = dsp.synthesis_pcmout(pcm, index)) > 0) {
+                            if (size + samples > maxSamples) throw new IOException("longer than " + maxSeconds + " s");
                             if (size + samples > out.length) out = java.util.Arrays.copyOf(out, Math.max(out.length * 2, size + samples));
                             for (int i = 0; i < samples; i++) {
                                 float mixed = 0;
@@ -119,13 +139,17 @@ public final class AudioDecoder {
         }
     }
 
-    private static short[] decodeWav(byte[] bytes) throws IOException {
+    private static short[] decodeWav(byte[] bytes, int maxSeconds) throws IOException {
         try (AudioInputStream source = AudioSystem.getAudioInputStream(new ByteArrayInputStream(bytes))) {
             AudioFormat in = source.getFormat();
+            check(in.getChannels(), in.getSampleRate());
             AudioFormat pcm16 = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, in.getSampleRate(), 16,
                     in.getChannels(), in.getChannels() * 2, in.getSampleRate(), false);
             try (AudioInputStream converted = AudioSystem.getAudioInputStream(pcm16, source)) {
-                byte[] raw = converted.readAllBytes();
+                long maxBytes = (long) maxSeconds * Math.round(in.getSampleRate()) * in.getChannels() * 2;
+                // a whole frame more than allowed: a sound stream won't read part of a frame
+                byte[] raw = converted.readNBytes((int) Math.min(Integer.MAX_VALUE - 8, maxBytes + in.getChannels() * 2L));
+                if (raw.length > maxBytes) throw new IOException("longer than " + maxSeconds + " s");
                 short[] interleaved = new short[raw.length / 2];
                 for (int i = 0; i < interleaved.length; i++) {
                     interleaved[i] = (short) ((raw[2 * i] & 0xFF) | (raw[2 * i + 1] << 8));

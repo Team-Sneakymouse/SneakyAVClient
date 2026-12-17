@@ -45,9 +45,12 @@ public final class SneakySoundClient implements ClientModInitializer {
     private static volatile boolean welcomed;
     private static int fastPings;
     private static final int HELLO_TRIES = 30;
+    /** No PONG for this long after WELCOME: the server forgot us (a plugin reload), so HELLO again. */
+    private static final long PONG_TIMEOUT_NANOS = 10_000_000_000L;
     private static int helloTries;
     private static long nextHelloNanos;
     private static long nextPingNanos;
+    private static volatile long lastPongNanos;
 
     @Override
     public void onInitializeClient() {
@@ -85,11 +88,18 @@ public final class SneakySoundClient implements ClientModInitializer {
     }
 
     /**
-     * HELLO every second until WELCOME arrives: a Paper server drops what it sends on a channel before the client has
-     * registered it, which can be just after joining. Then PING every 2 s, plus 5 quick ones (100 ms apart) after WELCOME.
+     * HELLO every second until WELCOME arrives (at most {@link #HELLO_TRIES}): a Paper server drops what it sends on a
+     * channel before the client has registered it, which can be just after joining. Then PING every 2 s, plus 5 quick
+     * ones (100 ms apart) after WELCOME. If PONGs stop, the server lost track of us: HELLO again, as many times.
      */
     private static void tickPing() {
         long now = System.nanoTime();
+        if (welcomed && now - lastPongNanos > PONG_TIMEOUT_NANOS) {
+            LOGGER.info("No PONG from the SneakySendSound server for {} s: saying HELLO again", PONG_TIMEOUT_NANOS / 1_000_000_000L);
+            welcomed = false;
+            helloTries = HELLO_TRIES;
+            nextHelloNanos = 0;
+        }
         if (!welcomed) {
             if (helloTries > 0 && now >= nextHelloNanos) {
                 helloTries--;
@@ -99,7 +109,7 @@ public final class SneakySoundClient implements ClientModInitializer {
             return;
         }
         if (now < nextPingNanos) return;
-        send(PING, out -> out.writeLong(System.nanoTime()));
+        send(new SoundPayload(bytes(PING, out -> out.writeLong(System.nanoTime()))));
         if (fastPings > 0) {
             fastPings--;
             nextPingNanos = now + 100_000_000L;
@@ -126,46 +136,61 @@ public final class SneakySoundClient implements ClientModInitializer {
         });
     }
 
+    /** A message from the server, on the client thread. Nothing in one, however broken, gets past this. */
     private static void receive(SoundPayload payload) {
         byte[] data = payload.data();
         if (data.length == 0) return;
+        Object connection = Minecraft.getInstance().getConnection();
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
             switch (in.readUnsignedByte()) {
                 case WELCOME -> {
                     int protocol = in.readInt();
+                    lastPongNanos = System.nanoTime();
                     if (welcomed) return; // a repeat, after the channel was registered
                     LOGGER.info("SneakySendSound server says WELCOME (protocol {})", protocol);
                     welcomed = true;
                     fastPings = 5;
                     nextPingNanos = 0;
                 }
-                case PONG -> CLOCK.onPong(in.readLong(), in.readLong(), payload.receivedNanos());
-                case OFFER -> cache.offer(in.readUTF(), in.readLong(), in.readUTF(), Minecraft.getInstance().getConnection());
+                case PONG -> {
+                    lastPongNanos = System.nanoTime();
+                    CLOCK.onPong(in.readLong(), in.readLong(), payload.receivedNanos());
+                }
+                case OFFER -> cache.offer(in.readUTF(), in.readLong(), in.readUTF(), connection);
                 case CHUNK -> {
-                    String hash = in.readUTF();
-                    int index = in.readInt();
-                    int count = in.readInt();
-                    byte[] bytes = new byte[in.readInt()];
-                    in.readFully(bytes);
-                    cache.chunk(hash, index, count, bytes, Minecraft.getInstance().getConnection());
+                    Chunk chunk = readChunk(in);
+                    if (chunk != null) cache.chunk(chunk.hash, chunk.index, chunk.count, chunk.data, connection);
                 }
                 case PLAY -> Playback.start(in.readLong(), in.readUTF(), in.readLong(), in.readLong(),
-                        in.readFloat(), in.readBoolean());
+                        in.readFloat(), in.readBoolean(), connection);
                 case STOP -> Playback.stop(in.readLong());
                 default -> { } // unknown types are ignored
             }
-        } catch (IOException e) {
+        } catch (Exception e) {
             LOGGER.warn("Bad sneakysendsound message: {}", e.toString());
         }
     }
 
-    public interface Writer {
-        void write(DataOutputStream out) throws IOException;
+    record Chunk(String hash, int index, int count, byte[] data) {
     }
 
-    /** Sends one serverbound message; safe from any thread (hops to the client thread). */
-    public static void send(int type, Writer writer) {
-        send(new SoundPayload(bytes(type, writer)));
+    /** A CHUNK after its type byte, or null if its length is negative, too big or more than the message holds. */
+    static Chunk readChunk(DataInputStream in) throws IOException {
+        String hash = in.readUTF();
+        int index = in.readInt();
+        int count = in.readInt();
+        int length = in.readInt();
+        if (length < 0 || length > FileCache.MAX_CHUNK_BYTES || length > in.available()) {
+            LOGGER.warn("Bad sneakysendsound CHUNK: {} bytes", length);
+            return null;
+        }
+        byte[] bytes = new byte[length];
+        in.readFully(bytes);
+        return new Chunk(hash, index, count, bytes);
+    }
+
+    public interface Writer {
+        void write(DataOutputStream out) throws IOException;
     }
 
     private static void send(SoundPayload payload) {
@@ -187,12 +212,17 @@ public final class SneakySoundClient implements ClientModInitializer {
         return bytes.toByteArray();
     }
 
-    /**
-     * HAVE or WANT, only on {@code connection}: an answer worked out on the IO thread must not reach the next server
-     * after a disconnect or a transfer.
-     */
+    /** HAVE or WANT, only on {@code connection}. */
     static void sendHashOn(Object connection, int type, String hash) {
-        SoundPayload payload = new SoundPayload(bytes(type, out -> out.writeUTF(hash)));
+        sendOn(connection, bytes(type, out -> out.writeUTF(hash)));
+    }
+
+    /**
+     * A message for the server on {@code connection} only, from any thread: an answer worked out elsewhere must not
+     * reach the next server after a disconnect or a transfer.
+     */
+    static void sendOn(Object connection, byte[] message) {
+        SoundPayload payload = new SoundPayload(message);
         Minecraft.getInstance().execute(() -> {
             if (connection != null && Minecraft.getInstance().getConnection() == connection) ClientPlayNetworking.send(payload);
         });

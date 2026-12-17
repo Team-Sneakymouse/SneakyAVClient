@@ -1,64 +1,141 @@
 package com.sneakysoundclient;
 
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
-
-/** <gameDir>/sneakysendsound-cache/<hash>.<ext>, with OFFER/CHUNK handling. All disk work runs on one IO thread. */
+/**
+ * <gameDir>/sneakysendsound-cache/<hash>.<ext>, with OFFER/CHUNK handling. All disk work runs on one IO thread.
+ *
+ * <p>A file is downloaded only after this client asked for it (WANT, for an OFFER on the same connection), up to the
+ * size the OFFER gave. Chunks are written to a temp file as they come, in order, with the hash worked out on the way,
+ * so a download holds one chunk in memory at a time. Every chunk waiting for the IO thread counts against
+ * {@link #MAX_QUEUED_BYTES}. A verified file counts only while it's still where it was, at the size it had.
+ */
 public final class FileCache {
 
-    private final Path dir;
-    private final MusicFolders folders;
-    /** Songs found in the player's music folders, played from where they are. */
-    private final Map<String, Path> found = new ConcurrentHashMap<>();
-    private final Set<String> verified = ConcurrentHashMap.newKeySet();
-    private final Map<String, String> extensions = new ConcurrentHashMap<>();
-    private final Map<String, byte[][]> pending = new ConcurrentHashMap<>();
-    private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "SneakySoundClient cache");
-        t.setDaemon(true);
-        return t;
-    });
+    static final long MAX_FILE_BYTES = 256L << 20;
+    static final int MAX_CHUNK_BYTES = 512 << 10;
+    static final int MAX_DOWNLOADS = 4;
+    static final long MAX_QUEUED_BYTES = 16L << 20;
+    static final int MAX_QUEUED_OFFERS = 16;
+    static final long DEFAULT_MAX_CACHE_BYTES = 1L << 30;
 
     /** Sends HAVE or WANT for a hash, on the connection the request came from (only if it's still the current one). */
     public interface Reply {
         void send(Object connection, int type, String hash);
     }
 
+    /** A verified file: where it is and how big it was. */
+    private record Stored(Path path, long size, boolean ours) {
+    }
+
+    /** A file asked for on one connection; its fields are the IO thread's. */
+    private static final class Download {
+        final String hash;
+        final long size;
+        final String ext;
+        final Object connection;
+        int count = -1;
+        int next;
+        long written;
+        MessageDigest digest;
+        Path tmp;
+        OutputStream out;
+
+        Download(String hash, long size, String ext, Object connection) {
+            this.hash = hash;
+            this.size = size;
+            this.ext = ext;
+            this.connection = connection;
+        }
+    }
+
+    private final Path dir;
+    private final MusicFolders folders;
     private final Reply reply;
+    private final long maxCacheBytes;
+    private final Map<String, Stored> verified = new ConcurrentHashMap<>();
+    /** Added and finished on the IO thread; dropped from any thread (a disconnect), which its queued chunks then see. */
+    private final Map<String, Download> downloads = new ConcurrentHashMap<>();
+    private final AtomicLong queuedBytes = new AtomicLong();
+    private final AtomicLong queuedOffers = new AtomicLong();
+    private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "SneakySoundClient cache");
+        t.setDaemon(true);
+        return t;
+    });
 
     public FileCache(Path dir, MusicFolders folders, Reply reply) {
+        this(dir, folders, reply, DEFAULT_MAX_CACHE_BYTES);
+    }
+
+    FileCache(Path dir, MusicFolders folders, Reply reply, long maxCacheBytes) {
         this.dir = dir;
         this.folders = folders;
         this.reply = reply;
+        this.maxCacheBytes = maxCacheBytes;
+        io.execute(this::removeTemps);
     }
 
     /** OFFER on {@code connection}: answer HAVE if a verified copy is in the cache or the player's music folders, else WANT. */
     public void offer(String hash, long size, String ext, Object connection) {
         String safeHash = hash.toLowerCase();
-        if (!safeHash.matches("[0-9a-f]{64}") || !ext.matches("[a-z0-9]{1,8}")) return;
-        extensions.put(safeHash, ext);
+        if (!safeHash.matches("[0-9a-f]{64}") || !ext.matches("[a-z0-9]{1,8}") || size < 0 || size > MAX_FILE_BYTES) return;
+        if (queuedOffers.incrementAndGet() > MAX_QUEUED_OFFERS) {
+            queuedOffers.decrementAndGet();
+            return;
+        }
         io.execute(() -> {
-            reply.send(connection, have(safeHash, size, ext) ? SneakySoundClient.HAVE : SneakySoundClient.WANT, safeHash);
+            queuedOffers.decrementAndGet();
+            if (have(safeHash, size, ext)) {
+                reply.send(connection, SneakySoundClient.HAVE, safeHash);
+                return;
+            }
+            Download old = downloads.get(safeHash);
+            if (old != null && old.connection == connection && old.size == size) {
+                reply.send(connection, SneakySoundClient.WANT, safeHash); // asked again: the server may start over
+                return;
+            }
+            if (old != null) discard(old);
+            if (downloads.size() >= MAX_DOWNLOADS) {
+                SneakySoundClient.LOGGER.warn("Already downloading {} files: {} not asked for", MAX_DOWNLOADS, safeHash);
+                return;
+            }
+            downloads.put(safeHash, new Download(safeHash, size, ext, connection));
+            reply.send(connection, SneakySoundClient.WANT, safeHash);
         });
     }
 
     private boolean have(String hash, long size, String ext) {
-        if (verified.contains(hash)) return true;
+        Stored stored = verified.get(hash);
+        if (stored != null && stored.size == size && still(stored)) {
+            if (stored.ours) touch(stored.path);
+            return true;
+        }
+        verified.remove(hash);
         Path file = path(hash, ext);
         try {
             if (Files.isRegularFile(file) && Files.size(file) == size && MusicFolders.sha256(file).equals(hash)) {
-                verified.add(hash);
+                verified.put(hash, new Stored(file, size, true));
+                touch(file);
                 return true;
             }
         } catch (IOException ignored) {
@@ -66,73 +143,184 @@ public final class FileCache {
         Path own = folders.find(hash, size);
         if (own == null) return false;
         SneakySoundClient.LOGGER.info("Playing {} from your music folder instead of downloading it", own);
-        found.put(hash, own);
-        verified.add(hash);
+        verified.put(hash, new Stored(own, size, false));
         return true;
     }
 
+    private static boolean still(Stored stored) {
+        try {
+            return Files.isRegularFile(stored.path) && Files.size(stored.path) == stored.size;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /**
-     * CHUNK: collect, and once all are in, verify and write the file. A chunk count that differs from the download in
-     * progress means a server that splits files differently is sending it again: start over with its chunks. Once the
-     * file is stored, HAVE goes back on {@code connection}, the one the last chunk came on.
+     * CHUNK on {@code connection}, for a file asked for there. Chunks go in order: a repeat is skipped, a gap ends the
+     * download. A chunk count that differs from the download in progress means a server that splits files differently
+     * is sending it again: start over with its chunks. Once the file is complete, checked and stored, HAVE goes back on
+     * that connection.
      */
     public void chunk(String hash, int index, int count, byte[] data, Object connection) {
-        String safeHash = hash.toLowerCase();
-        if (count <= 0 || count > 100_000 || index < 0 || index >= count) return;
+        Download download = downloads.get(hash.toLowerCase());
+        if (download == null || download.connection != connection) return; // not asked for, or not here
+        if (count <= 0 || index < 0 || index >= count || data.length > MAX_CHUNK_BYTES) return;
+        if (queuedBytes.addAndGet(data.length) > MAX_QUEUED_BYTES) {
+            queuedBytes.addAndGet(-data.length);
+            SneakySoundClient.LOGGER.warn("Download {} is arriving faster than it can be written: dropped", download.hash);
+            downloads.remove(download.hash, download);
+            io.execute(() -> discard(download));
+            return;
+        }
         io.execute(() -> {
-            if (verified.contains(safeHash)) return; // a repeat of a file already stored
-            byte[][] parts = pending.compute(safeHash, (h, old) -> old != null && old.length == count ? old : new byte[count][]);
-            parts[index] = data;
-            for (byte[] part : parts) if (part == null) return;
-            pending.remove(safeHash);
-
-            int total = 0;
-            for (byte[] part : parts) total += part.length;
-            byte[] all = new byte[total];
-            int pos = 0;
-            for (byte[] part : parts) {
-                System.arraycopy(part, 0, all, pos, part.length);
-                pos += part.length;
-            }
-            if (!sha256(all).equals(safeHash)) {
-                SneakySoundClient.LOGGER.warn("Downloaded file {} failed its hash check", safeHash);
-                return;
-            }
-            String ext = extensions.getOrDefault(safeHash, "ogg");
             try {
-                Files.createDirectories(dir);
-                Path tmp = dir.resolve(safeHash + ".tmp");
-                Files.write(tmp, all);
-                Files.move(tmp, path(safeHash, ext), StandardCopyOption.REPLACE_EXISTING);
-                verified.add(safeHash);
-                reply.send(connection, SneakySoundClient.HAVE, safeHash);
+                write(download, index, count, data);
             } catch (IOException e) {
-                SneakySoundClient.LOGGER.warn("Could not write {}: {}", safeHash, e.toString());
+                SneakySoundClient.LOGGER.warn("Could not write {}: {}", download.hash, e.toString());
+                discard(download);
+            } finally {
+                queuedBytes.addAndGet(-data.length);
             }
         });
     }
 
-    /** Drops half-downloaded files: a server sends what it was sending again when asked again. */
-    public void clearPartials() {
-        io.execute(pending::clear);
+    private void write(Download d, int index, int count, byte[] data) throws IOException {
+        if (downloads.get(d.hash) != d) return; // dropped meanwhile
+        if (d.count != count) {
+            closeQuietly(d);
+            d.count = count;
+            d.next = 0;
+            d.written = 0;
+            d.digest = newDigest();
+        }
+        if (index < d.next) return; // a repeat: the server is sending it again
+        if (index > d.next || d.written + data.length > d.size) {
+            SneakySoundClient.LOGGER.warn("Download {} doesn't add up (chunk {} of {}): dropped", d.hash, index, count);
+            discard(d);
+            return;
+        }
+        if (d.out == null) {
+            Files.createDirectories(dir);
+            d.tmp = dir.resolve(d.hash + ".part");
+            d.out = Files.newOutputStream(d.tmp);
+        }
+        d.out.write(data);
+        d.digest.update(data);
+        d.written += data.length;
+        if (++d.next < count) return;
+        d.out.close();
+        d.out = null;
+        downloads.remove(d.hash, d);
+        if (d.written != d.size || !HexFormat.of().formatHex(d.digest.digest()).equals(d.hash)) {
+            SneakySoundClient.LOGGER.warn("Downloaded file {} failed its hash check", d.hash);
+            Files.deleteIfExists(d.tmp);
+            return;
+        }
+        Path file = path(d.hash, d.ext);
+        try {
+            Files.move(d.tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(d.tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+        verified.put(d.hash, new Stored(file, d.size, true));
+        reply.send(d.connection, SneakySoundClient.HAVE, d.hash);
+        evict(file);
     }
 
-    /** The verified file, in the cache or a music folder, or null if it isn't here (yet). */
+    /** Drops downloads in progress (a disconnect): a server sends what it was sending again when asked again. */
+    public void clearPartials() {
+        List<Download> gone = new ArrayList<>(downloads.values());
+        downloads.clear();
+        io.execute(() -> gone.forEach(this::discard));
+    }
+
+    /** The verified file, in the cache or a music folder, or null if it isn't here (yet, or any more). */
     public Path file(String hash) {
-        if (!verified.contains(hash)) return null;
-        Path own = found.get(hash);
-        if (own != null) return own;
-        String ext = extensions.get(hash);
-        return ext != null ? path(hash, ext) : null;
+        Stored stored = verified.get(hash);
+        if (stored == null) return null;
+        if (still(stored)) return stored.path;
+        verified.remove(hash, stored);
+        return null;
+    }
+
+    /** Waits for the IO thread to finish what's queued now. For tests. */
+    void awaitIdle() throws InterruptedException, ExecutionException {
+        io.submit(() -> { }).get();
+    }
+
+    private void discard(Download d) {
+        downloads.remove(d.hash, d);
+        closeQuietly(d);
+    }
+
+    private static void closeQuietly(Download d) {
+        try {
+            if (d.out != null) d.out.close();
+            if (d.tmp != null) Files.deleteIfExists(d.tmp);
+        } catch (IOException ignored) {
+        }
+        d.out = null;
+        d.tmp = null;
+    }
+
+    /** Over the quota, the files used longest ago go, never [keep]. */
+    private void evict(Path keep) {
+        List<Path> files = new ArrayList<>();
+        long total = 0;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.*")) {
+            for (Path file : stream) {
+                String name = file.getFileName().toString();
+                if (name.endsWith(".part") || !Files.isRegularFile(file)) continue;
+                files.add(file);
+                total += Files.size(file);
+            }
+            files.sort(Comparator.comparing(FileCache::lastUsed));
+            for (Path file : files) {
+                if (total <= maxCacheBytes) break;
+                if (file.equals(keep)) continue;
+                long size = Files.size(file);
+                Files.deleteIfExists(file);
+                total -= size;
+                verified.values().removeIf(s -> s.path.equals(file));
+            }
+        } catch (IOException e) {
+            SneakySoundClient.LOGGER.warn("Could not tidy the cache: {}", e.toString());
+        }
+    }
+
+    private static FileTime lastUsed(Path file) {
+        try {
+            return Files.getLastModifiedTime(file);
+        } catch (IOException e) {
+            return FileTime.fromMillis(0);
+        }
+    }
+
+    /** A cached file was used: it's the last to go when the cache is full. */
+    private static void touch(Path file) {
+        try {
+            Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis()));
+        } catch (IOException ignored) {
+        }
+    }
+
+    /** Half-written downloads left by a crash. */
+    private void removeTemps() {
+        if (!Files.isDirectory(dir)) return;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.{part,tmp}")) {
+            for (Path file : stream) Files.deleteIfExists(file);
+        } catch (IOException e) {
+            SneakySoundClient.LOGGER.warn("Could not tidy the cache: {}", e.toString());
+        }
     }
 
     private Path path(String hash, String ext) {
         return dir.resolve(hash + "." + ext);
     }
 
-    static String sha256(byte[] data) {
+    private static MessageDigest newDigest() {
         try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

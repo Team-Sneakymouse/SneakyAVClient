@@ -5,8 +5,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -21,58 +25,145 @@ class FileCacheTest {
         for (int i = 0; i < FILE.length; i++) FILE[i] = (byte) (i * 7);
     }
 
-    private static final String HASH = FileCache.sha256(FILE);
+    private static final String HASH = sha256(FILE);
+    private static final Object CONNECTION = "first";
 
-    private static void send(FileCache cache, int size, Object connection) {
-        int count = (FILE.length + size - 1) / size;
-        for (int i = 0; i < count; i++) cache.chunk(HASH, i, count, Arrays.copyOfRange(FILE, i * size, Math.min(FILE.length, (i + 1) * size)), connection);
+    /** What the cache sent back: "HAVE hash@connection" or "WANT ...". */
+    private final List<String> replies = new CopyOnWriteArrayList<>();
+
+    private FileCache cache(Path dir) {
+        return cache(dir, FileCache.DEFAULT_MAX_CACHE_BYTES);
     }
 
-    private final List<String> stored = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private FileCache cache(Path dir, long quota) {
+        return new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) ->
+                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), quota);
+    }
 
-    private static boolean written(Path dir) throws InterruptedException {
-        Path file = dir.resolve(HASH + ".ogg");
-        for (int i = 0; i < 200 && !Files.exists(file); i++) Thread.sleep(10);
-        return Files.exists(file);
+    private static String sha256(byte[] data) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void send(FileCache cache, byte[] file, String hash, int size, Object connection) {
+        int count = Math.max(1, (file.length + size - 1) / size);
+        for (int i = 0; i < count; i++) cache.chunk(hash, i, count, Arrays.copyOfRange(file, i * size, Math.min(file.length, (i + 1) * size)), connection);
+    }
+
+    /** OFFER, and the WANT it should get. */
+    private void ask(FileCache cache, byte[] file, String hash, Object connection) throws Exception {
+        cache.offer(hash, file.length, "ogg", connection);
+        cache.awaitIdle();
+        assertEquals("WANT " + hash + "@" + connection, replies.getLast());
+    }
+
+    @Test
+    void aFileAskedForIsStoredAndAnsweredOnceOnItsConnection(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION); // a repeat once stored
+        cache.awaitIdle();
+        assertArrayEquals(FILE, Files.readAllBytes(dir.resolve(HASH + ".ogg")));
+        assertEquals(List.of("WANT " + HASH + "@first", "HAVE " + HASH + "@first"), replies);
+        assertEquals(dir.resolve(HASH + ".ogg"), cache.file(HASH));
+    }
+
+    @Test
+    void chunksNobodyAskedForAreIgnored(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        send(cache, FILE, HASH, 1000, CONNECTION); // no OFFER
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, "another connection");
+        cache.awaitIdle();
+        assertFalse(Files.exists(dir.resolve(HASH + ".ogg")));
+        assertEquals(1, replies.size(), "only the WANT");
     }
 
     @Test
     void aDownloadStartsOverWhenTheChunkCountChanges(@TempDir Path dir) throws Exception {
-        FileCache cache = new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) -> {
-            if (type == SneakySoundClient.HAVE) stored.add(hash + "@" + connection);
-        });
-        // half of it from a server with 1000-byte chunks, then the whole file again from one with 1500-byte chunks
-        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), "first");
-        send(cache, 1500, "second");
-        assertTrue(written(dir));
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION); // a server splitting it in three
+        send(cache, FILE, HASH, 1500, CONNECTION); // another, in two
+        cache.awaitIdle();
         assertArrayEquals(FILE, Files.readAllBytes(dir.resolve(HASH + ".ogg")));
-        for (int i = 0; i < 100 && stored.isEmpty(); i++) Thread.sleep(10);
-        assertEquals(List.of(HASH + "@second"), stored, "HAVE once it's stored, on the connection the last chunk came on");
+        assertEquals("HAVE " + HASH + "@first", replies.getLast());
     }
 
     @Test
-    void halfDownloadsAreDroppedOnDisconnect(@TempDir Path dir) throws Exception {
-        FileCache cache = new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) -> {
-            if (type == SneakySoundClient.HAVE) stored.add(hash + "@" + connection);
-        });
-        cache.chunk(HASH, 0, 2, Arrays.copyOfRange(FILE, 0, 1500), "first");
+    void aDisconnectDropsDownloadsSoNothingGoesToTheNextServer(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 2, Arrays.copyOfRange(FILE, 0, 1500), CONNECTION);
         cache.clearPartials();
-        cache.chunk(HASH, 1, 2, Arrays.copyOfRange(FILE, 1500, 3000), "second");
-        assertFalse(written(dir), "the first half went with the disconnect");
-        send(cache, 1500, "second");
-        assertTrue(written(dir));
+        cache.chunk(HASH, 1, 2, Arrays.copyOfRange(FILE, 1500, 3000), CONNECTION);
+        cache.awaitIdle();
+        assertFalse(Files.exists(dir.resolve(HASH + ".ogg")));
+        assertEquals(1, replies.size());
+        try (var files = Files.list(dir)) {
+            assertEquals(0, files.count(), "no half-written file left");
+        }
     }
 
     @Test
-    void chunksForAFileAlreadyStoredAreDropped(@TempDir Path dir) throws Exception {
-        FileCache cache = new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) -> {
-            if (type == SneakySoundClient.HAVE) stored.add(hash);
-        });
-        send(cache, 1500, "c");
-        assertTrue(written(dir));
-        cache.chunk(HASH, 0, 2, Arrays.copyOfRange(FILE, 0, 1500), "c"); // a repeat
-        send(cache, 1000, "c"); // even a whole new split of it
-        Thread.sleep(200);
-        assertEquals(1, stored.size(), "stored and answered once");
+    void moreBytesThanOfferedOrAGapEndTheDownload(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        byte[] small = Arrays.copyOf(FILE, 2000);
+        cache.offer(HASH, small.length, "ogg", CONNECTION); // says 2000 bytes, sends 3000
+        cache.awaitIdle();
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.awaitIdle();
+        assertFalse(Files.exists(dir.resolve(HASH + ".ogg")));
+
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+        cache.chunk(HASH, 2, 3, Arrays.copyOfRange(FILE, 2000, 3000), CONNECTION); // chunk 1 never came
+        cache.chunk(HASH, 1, 3, Arrays.copyOfRange(FILE, 1000, 2000), CONNECTION);
+        cache.awaitIdle();
+        assertFalse(Files.exists(dir.resolve(HASH + ".ogg")));
+        assertTrue(replies.stream().noneMatch(r -> r.startsWith("HAVE")));
+    }
+
+    @Test
+    void aDeletedFileIsAskedForAgain(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.awaitIdle();
+        Files.delete(dir.resolve(HASH + ".ogg"));
+        assertEquals(null, cache.file(HASH), "not for playback either");
+        ask(cache, FILE, HASH, CONNECTION);
+    }
+
+    @Test
+    void overTheQuotaTheFileUsedLongestAgoGoes(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir, 5000);
+        byte[] second = Arrays.copyOf(FILE, 2500);
+        second[0] = 1;
+        String secondHash = sha256(second);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.awaitIdle();
+        Files.setLastModifiedTime(dir.resolve(HASH + ".ogg"), FileTime.fromMillis(1000));
+        ask(cache, second, secondHash, CONNECTION);
+        send(cache, second, secondHash, 1000, CONNECTION);
+        cache.awaitIdle();
+        assertFalse(Files.exists(dir.resolve(HASH + ".ogg")), "3000 + 2500 is over 5000");
+        assertTrue(Files.exists(dir.resolve(secondHash + ".ogg")));
+        assertEquals(null, cache.file(HASH));
+    }
+
+    @Test
+    void halfWrittenFilesFromLastTimeAreRemoved(@TempDir Path dir) throws Exception {
+        Files.write(dir.resolve(HASH + ".part"), new byte[10]);
+        Files.write(dir.resolve("old.tmp"), new byte[10]);
+        cache(dir).awaitIdle();
+        try (var files = Files.list(dir)) {
+            assertEquals(0, files.count());
+        }
     }
 }

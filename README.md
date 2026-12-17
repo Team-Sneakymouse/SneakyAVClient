@@ -8,14 +8,18 @@ What it does:
 
 - Says `HELLO` during configuration (so a current server knows about the mod before the player spawns) and again on
   join until `WELCOME` (for older servers), and keeps a server clock offset (PING every 2 s, 5 quick ones after
-  `WELCOME`, lowest RTT of the last 10; PONGs are timed when they arrive on the network thread).
+  `WELCOME`, lowest RTT of the last 10; PONGs are timed when they arrive on the network thread). If PONGs stop for
+  10 s (the server's plugin was reloaded), it says `HELLO` again, at most 30 times.
 - Caches offered sound files in `<gameDir>/sneakysendsound-cache/<sha256>.<ext>` and only downloads (`WANT`) what it
-  doesn't already have.
-- On `PLAY`, decodes the file (ogg via JOrbis, bundled; wav via javax.sound), downmixes to 48 kHz mono and plays it
-
+  doesn't already have. It takes chunks only for a file it asked for on that connection, up to the size offered (at
+  most 256 MiB, 4 downloads at once), writes them straight to a temp file and keeps the cache under 1 GiB, removing
+  the files used longest ago. A cached file counts only while it's still there at its size. `HAVE`, `WANT` and
+  `VOCAL` go only to the server that the request or `PLAY` came from.
+- On `PLAY`, decodes the file (ogg via JOrbis, bundled; wav via javax.sound; at most 10 minutes, 8-192 kHz, 8
+  channels; once however many plays want it at the same time), downmixes to 48 kHz mono and plays it
   through a client-local Simple Voice Chat static channel (volume category `sendsound`), frame-locked to the server
-  clock. Late starts skip ahead.
-- Karaoke: while a karaoke play runs, each mic frame from SVC's `ClientSoundEvent` is Opus-encoded (Concentus, bundled)
+  clock. Late starts skip ahead. Plays share 4 threads; one whose file or clock isn't ready within 60 s gives up.
+- Karaoke: while the karaoke track is actually playing, each mic frame from SVC's `ClientSoundEvent` is Opus-encoded (Concentus, bundled)
   and sent as `VOCAL`, stamped with the track position you were hearing.
 
 Simple Voice Chat is optional: without it the mod still caches files, but playback and karaoke are off.

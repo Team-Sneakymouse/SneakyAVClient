@@ -17,11 +17,15 @@ final class Resampler {
     private final double cutoff;
     private final int half;
     private final int phases;
+    /** Higher rates would make the filter table (and the output) too big to hold. */
+    static final int MAX_RATE = 384_000;
     private final boolean exact;
     private final float[][] table;
 
     Resampler(int inRate, int outRate) {
-        if (inRate <= 0 || outRate <= 0) throw new IllegalArgumentException("sample rates must be positive");
+        if (inRate <= 0 || outRate <= 0 || inRate > MAX_RATE || outRate > MAX_RATE) {
+            throw new IllegalArgumentException("sample rates must be 1 to " + MAX_RATE);
+        }
         this.inRate = inRate;
         this.outRate = outRate;
         int divisor = gcd(inRate, outRate);
