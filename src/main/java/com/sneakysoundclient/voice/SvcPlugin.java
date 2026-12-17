@@ -50,11 +50,18 @@ public final class SvcPlugin implements VoicechatPlugin {
         } catch (RuntimeException e) {
             SneakySoundClient.LOGGER.warn("Could not register SVC volume category: {}", e.toString());
         }
-        VoiceOutput.set(() -> {
-            ClientStaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
-            channel.setCategory(CATEGORY);
-            Consumer<short[]> play = channel::play;
-            return play;
+        VoiceOutput.set(new VoiceOutput() {
+            @Override
+            public Consumer<short[]> openChannel() {
+                ClientStaticAudioChannel channel = api.createStaticAudioChannel(UUID.randomUUID());
+                channel.setCategory(CATEGORY);
+                return channel::play;
+            }
+
+            @Override
+            public boolean disabled() {
+                return api.isDisabled();
+            }
         });
     }
 }

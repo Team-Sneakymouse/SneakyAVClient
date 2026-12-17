@@ -167,6 +167,29 @@ class PlaybackTest {
     }
 
     @Test
+    void karaokeWithVoiceChatTurnedOffSaysFailedNotStarted() throws Exception {
+        // found on a real 26.2 client: SVC disabled (not set up) took the frames, played silence, and STARTED went
+        List<short[]> frames = new CopyOnWriteArrayList<>();
+        VoiceOutput.set(new VoiceOutput() {
+            @Override
+            public java.util.function.Consumer<short[]> openChannel() {
+                return frames::add;
+            }
+
+            @Override
+            public boolean disabled() {
+                return true;
+            }
+        });
+        String hash = cached(null);
+        Playback.start(9L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        Playback.start(10L, hash, System.nanoTime(), 0L, 1f, false, "connection", System.nanoTime()); // not karaoke: plays
+        assertTrue(until(() -> !sent.isEmpty() && Playback.active() == 0, 2 * SECOND));
+        assertEquals(List.of("FAILED 9 voice chat is turned off"), sent);
+        assertFalse(frames.isEmpty(), "the plain play still went to voice chat");
+    }
+
+    @Test
     void aKaraokePlayThatEndsBeforeItsFirstFrameSaysFailed() throws Exception {
         String hash = cached(null);
         Playback.start(9L, hash, System.nanoTime(), 48_000L * 5, 1f, true, "connection", System.nanoTime()); // past the end

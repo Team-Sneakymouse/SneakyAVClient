@@ -281,6 +281,12 @@ public final class Playback implements Runnable {
             fail("Simple Voice Chat isn't running");
             return;
         }
+        // with voice chat off, SVC takes the frames and plays nothing: karaoke would mute the singer for a track
+        // they can't hear
+        if (karaoke && output.disabled()) {
+            fail("voice chat is turned off");
+            return;
+        }
         long next = Math.max(fromSample, positionAt(System.nanoTime()));
         while (!stopped && next < pcm.length) {
             long due = localTimeOf(next);
@@ -304,6 +310,10 @@ public final class Playback implements Runnable {
             }
             channel.accept(frame);
             lastFrame = System.nanoTime();
+            if (karaoke && output.disabled()) {
+                fail("voice chat is turned off");
+                return;
+            }
             if (karaoke && !stopped && reported.compareAndSet(false, true)) {
                 sendWhileCurrent(SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)));
             }

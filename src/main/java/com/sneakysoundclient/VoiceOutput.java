@@ -11,6 +11,11 @@ public interface VoiceOutput {
     /** Opens a client-local, unpositioned channel that takes 960-sample 48 kHz mono frames. */
     Consumer<short[]> openChannel();
 
+    /** Whether the player has voice chat turned off (or hasn't set it up yet): nothing it plays is heard. */
+    default boolean disabled() {
+        return false;
+    }
+
     static VoiceOutput get() {
         return Holder.output;
     }
