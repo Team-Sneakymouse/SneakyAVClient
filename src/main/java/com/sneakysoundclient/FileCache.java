@@ -151,8 +151,13 @@ public final class FileCache {
                 SneakySoundClient.LOGGER.warn("The cache folder {} is a link: nothing is downloaded into it", dir);
                 return;
             }
-            downloads.put(safeHash, new Download(safeHash, size, ext, connection));
-            evict(null); // room for it before it comes
+            Download download = new Download(safeHash, size, ext, connection);
+            downloads.put(safeHash, download);
+            if (evict(null) > maxCacheBytes) { // room for it before it comes, or no download
+                SneakySoundClient.LOGGER.warn("No room in the cache for {} ({} bytes): not asked for", safeHash, size);
+                discard(download);
+                return;
+            }
             reply.send(connection, SneakySoundClient.WANT, safeHash);
         });
     }
@@ -330,13 +335,14 @@ public final class FileCache {
 
     /**
      * Over the quota (downloads in progress counted at their offered size), the cached files used longest ago go:
-     * only ours, never {@code keep} or a pinned one. A file that can't be deleted is skipped.
+     * only ours, never {@code keep} or a pinned one. A file that can't be deleted is skipped. Returns the total left,
+     * which pinned files can keep over the quota: then nothing more is downloaded until they can go.
      */
-    private void evict(Path keep) {
-        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
-        List<Path> files = new ArrayList<>();
+    private long evict(Path keep) {
         long total = 0;
         for (Download d : downloads.values()) total += d.size;
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return total;
+        List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
             for (Path file : stream) {
                 if (!OWN.matcher(file.getFileName().toString()).matches() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
@@ -345,7 +351,7 @@ public final class FileCache {
             }
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Could not tidy the cache: {}", e.toString());
-            return;
+            return total;
         }
         files.sort(Comparator.comparing(FileCache::lastUsed));
         long now = System.nanoTime();
@@ -363,6 +369,7 @@ public final class FileCache {
             total -= size;
             verified.values().removeIf(s -> s.path.equals(file));
         }
+        return total;
     }
 
     private static long size(Path file) {

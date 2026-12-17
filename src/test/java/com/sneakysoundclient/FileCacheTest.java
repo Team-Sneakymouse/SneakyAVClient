@@ -192,7 +192,8 @@ class FileCacheTest {
         byte[] second = Arrays.copyOf(FILE, 2500);
         second[0] = 1;
         String secondHash = sha256(second);
-        ask(cache, second, secondHash, CONNECTION); // 3000 + 2500 offered: over 5000, but the first was promised
+        cache.offer(secondHash, second.length, "ogg", CONNECTION); // 3000 + 2500: over 5000, but the first was promised
+        cache.awaitIdle();
         assertTrue(Files.exists(dir.resolve(HASH + ".ogg")), "pinned by its HAVE");
         assertTrue(Files.exists(dir.resolve("notes.ogg")), "not ours");
     }
@@ -241,4 +242,18 @@ class FileCacheTest {
         ask(cache, FILE, HASH, CONNECTION);
     }
 
+
+    @Test
+    void pinnedFilesOverTheQuotaStopNewDownloads(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir, 5000);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION); // 3000, pinned by its HAVE
+        cache.awaitIdle();
+        byte[] second = Arrays.copyOf(FILE, 2500);
+        second[0] = 1;
+        cache.offer(sha256(second), second.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertEquals(2, replies.size(), "no WANT: 3000 pinned + 2500 is over 5000");
+        assertTrue(Files.exists(dir.resolve(HASH + ".ogg")));
+    }
 }

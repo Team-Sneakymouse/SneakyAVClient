@@ -291,7 +291,9 @@ public final class Playback implements Runnable {
                 } catch (CancellationException e) {
                     return null;
                 } catch (ExecutionException e) {
-                    play.fail("couldn't decode the track (" + e.getCause().getMessage() + ")");
+                    // the details stay here: an exception's message can hold a local path
+                    SneakySoundClient.LOGGER.warn("Play {}: decoding {} failed: {}", play.playId, file.getFileName(), e.getCause().toString());
+                    play.fail("couldn't decode the track");
                     return null;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();

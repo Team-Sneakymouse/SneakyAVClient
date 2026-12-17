@@ -108,6 +108,7 @@ public final class AudioDecoder {
             if (!feed(sync, in) || sync.pageout(page) != 1) throw new IOException("not an Ogg file");
             stream.init(page.serialno());
             if (stream.pagein(page) < 0 || stream.packetout(packet) != 1) throw new IOException("broken Ogg header");
+            checkComment(packet);
             if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
             check(info.channels, info.rate);
             int headers = 1;
@@ -121,7 +122,7 @@ public final class AudioDecoder {
                         int r = stream.packetout(packet);
                         if (r == 0) break;
                         if (r < 0) throw new IOException("broken Vorbis header");
-                        if (headers == 1) checkComment(packet);
+                        checkComment(packet); // any header packet that says it's comments
                         if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
                         headers++;
                     }
