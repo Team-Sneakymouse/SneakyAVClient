@@ -69,6 +69,7 @@ public final class SneakySoundClient implements ClientModInitializer {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             welcomed = false;
             Playback.stopAll();
+            cache.clearPartials();
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> tickPing());
     }

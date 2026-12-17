@@ -62,13 +62,15 @@ public final class FileCache {
         return true;
     }
 
-    /** CHUNK: collect, and once all are in, verify and write the file. */
+    /**
+     * CHUNK: collect, and once all are in, verify and write the file. A chunk count that differs from the download in
+     * progress means a server that splits files differently is sending it again: start over with its chunks.
+     */
     public void chunk(String hash, int index, int count, byte[] data) {
         String safeHash = hash.toLowerCase();
         if (count <= 0 || count > 100_000 || index < 0 || index >= count) return;
         io.execute(() -> {
-            byte[][] parts = pending.computeIfAbsent(safeHash, h -> new byte[count][]);
-            if (parts.length != count) return;
+            byte[][] parts = pending.compute(safeHash, (h, old) -> old != null && old.length == count ? old : new byte[count][]);
             parts[index] = data;
             for (byte[] part : parts) if (part == null) return;
             pending.remove(safeHash);
@@ -96,6 +98,11 @@ public final class FileCache {
                 SneakySoundClient.LOGGER.warn("Could not write {}: {}", safeHash, e.toString());
             }
         });
+    }
+
+    /** Drops half-downloaded files: a server sends what it was sending again when asked again. */
+    public void clearPartials() {
+        io.execute(pending::clear);
     }
 
     /** The verified file, in the cache or a music folder, or null if it isn't here (yet). */
