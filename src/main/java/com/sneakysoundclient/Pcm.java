@@ -58,6 +58,11 @@ final class Pcm {
             this.cancelled = cancelled;
         }
 
+        /** Stops the decode if nobody wants it any more: called for every page or read, sound or not. */
+        void check() {
+            if (cancelled.getAsBoolean()) throw new CancellationException();
+        }
+
         @Override
         public void put(float sample) throws IOException {
             if (at == BLOCK) {

@@ -112,9 +112,13 @@ public final class AudioDecoder {
             if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
             check(info.channels, info.rate);
             int headers = 1;
+            long headerBytes = READ;
             while (headers < 3) {
+                pcmOut.check();
                 int result = sync.pageout(page);
                 if (result == 0) {
+                    // a header packet is assembled whole before it's checked: bound what that can take
+                    if ((headerBytes += READ) > MAX_HEADER_BYTES) throw new IOException("Vorbis headers too big");
                     if (!feed(sync, in)) throw new IOException("Ogg file ends inside its headers");
                 } else if (result == 1) {
                     stream.pagein(page);
@@ -138,6 +142,7 @@ public final class AudioDecoder {
             float[] mixed = new float[READ];
             boolean ended = false;
             while (!ended) {
+                pcmOut.check();
                 int result = sync.pageout(page);
                 if (result == 0) {
                     if (!feed(sync, in)) ended = true;
@@ -196,7 +201,7 @@ public final class AudioDecoder {
         at += (int) vendor;
         long count = u32(data, at, end);
         at += 4;
-        if (count > (end - at) / 4) throw new IOException("broken Vorbis comment header");
+        if (count > (end - at) / 4 || count > MAX_COMMENTS) throw new IOException("broken Vorbis comment header");
         for (long i = 0; i < count; i++) {
             long length = u32(data, at, end);
             at += 4;
@@ -205,6 +210,11 @@ public final class AudioDecoder {
         }
     }
 
+    /** All three Vorbis headers together: room for cover art in the comments, not for a header that eats memory. */
+    static final long MAX_HEADER_BYTES = 8L << 20;
+    static final int MAX_COMMENTS = 1 << 16;
+    /** Floor 1 points JOrbis has room for (VIF_POSIT). */
+    static final int MAX_FLOOR1_POSTS = 63;
     /** What JOrbis may allocate for a setup header's codebooks, in 4-byte values: tens of MB at most. */
     static final long MAX_BOOK_VALUES = 8L << 20;
     /** Residue classification tables (classifications to the classbook's dimensions). */
@@ -214,8 +224,9 @@ public final class AudioDecoder {
 
     /**
      * The Vorbis setup header's table sizes, checked before JOrbis allocates what they say (Vorbis I spec 4.2.4): a few
-     * kilobytes of header can ask for gigabytes of codebooks or residue tables. Reads the codebooks, time transforms,
-     * floors and residues, and turns down a file whose codebooks would take more than {@link #MAX_BOOK_VALUES} values,
+     * kilobytes of header can ask for gigabytes of codebooks or residue tables, or loop for ever. Reads the codebooks,
+     * time transforms, floors and residues, and turns down a file whose codebooks would take more than
+     * {@link #MAX_BOOK_VALUES} values, whose floor 1 has more than {@link #MAX_FLOOR1_POSTS} points,
      * whose residue tables would have more than {@link #MAX_RESIDUE_PARTVALS} entries, or whose header doesn't add up.
      * Returns the codebooks' values (0 for any other packet).
      */
@@ -287,7 +298,12 @@ public final class AudioDecoder {
                 }
                 in.read(2);
                 int rangeBits = in.read(4);
-                for (int p = 0; p < partitions; p++) in.skip((long) rangeBits * classDims[classOf[p]]);
+                int posts = 0;
+                for (int p = 0; p < partitions; p++) {
+                    posts += classDims[classOf[p]];
+                    in.skip((long) rangeBits * classDims[classOf[p]]);
+                }
+                if (posts > MAX_FLOOR1_POSTS) throw new IOException("broken Vorbis floor");
             } else {
                 throw new IOException("broken Vorbis floor");
             }
@@ -371,6 +387,7 @@ public final class AudioDecoder {
                 float[] mixed = new float[READ];
                 int filled = 0;
                 while (true) {
+                    out.check();
                     int n = converted.read(raw, filled, raw.length - filled);
                     if (n < 0) break;
                     filled += n;
