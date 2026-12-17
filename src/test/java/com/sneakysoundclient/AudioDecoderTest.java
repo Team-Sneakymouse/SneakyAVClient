@@ -141,4 +141,15 @@ class AudioDecoderTest {
         assertEquals(4, AudioDecoder.lookup1Values(17, 2));
         assertEquals(2, AudioDecoder.lookup1Values(8, 3));
     }
+
+    @Test
+    void anAudioPacketSpreadOverManyPagesIsTurnedDown(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        // good headers, then one packet that runs on through 40 full pages (2.6 MB) and never ends
+        Path file = dir.resolve("big.ogg");
+        try (var in = new java.util.zip.GZIPInputStream(getClass().getResourceAsStream("/hostile-bigpacket.ogg.gz"))) {
+            java.nio.file.Files.copy(in, file);
+        }
+        IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
+        assertEquals("Vorbis packet too big", e.getMessage());
+    }
 }

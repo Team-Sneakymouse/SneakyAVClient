@@ -141,16 +141,20 @@ public final class AudioDecoder {
             int[] index = new int[channels];
             float[] mixed = new float[READ];
             boolean ended = false;
+            long pending = 0;
             while (!ended) {
                 pcmOut.check();
                 int result = sync.pageout(page);
                 if (result == 0) {
                     if (!feed(sync, in)) ended = true;
                 } else if (result == 1) {
+                    // JOrbis assembles a packet whole, however many pages it spans: bound what one can take
+                    if ((pending += page.body_len) > MAX_PACKET_BYTES) throw new IOException("Vorbis packet too big");
                     stream.pagein(page);
                     while (true) {
                         int r = stream.packetout(packet);
                         if (r == 0) break;
+                        pending = 0;
                         if (r < 0) continue; // a gap in the data: carry on from the next good packet
                         if (block.synthesis(packet) == 0) dsp.synthesis_blockin(block);
                         int samples;
@@ -213,6 +217,8 @@ public final class AudioDecoder {
     /** All three Vorbis headers together: room for cover art in the comments, not for a header that eats memory. */
     static final long MAX_HEADER_BYTES = 8L << 20;
     static final int MAX_COMMENTS = 1 << 16;
+    /** One audio packet: real ones are a few kilobytes. */
+    static final long MAX_PACKET_BYTES = 1L << 20;
     /** Floor 1 points JOrbis has room for (VIF_POSIT). */
     static final int MAX_FLOOR1_POSTS = 63;
     /** What JOrbis may allocate for a setup header's codebooks, in 4-byte values: tens of MB at most. */
