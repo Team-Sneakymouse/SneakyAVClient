@@ -99,7 +99,9 @@ final class MixerView {
             PlayerInfo info = connection == null ? null : connection.getPlayerInfo(account.id());
             Component shown = info == null ? null : info.getTabListDisplayName();
             boolean near = MixerModel.near(distance(account.id()), range, account.group(), ownGroup);
-            people.add(new MixerModel.Person(account.id(), account.name(), shown == null ? "" : shown.getString().trim(), near));
+            String character = CharacterNames.LIVE.of(account.id());
+            if (character == null) character = shown == null ? "" : shown.getString().trim();
+            people.add(new MixerModel.Person(account.id(), account.name(), character, near));
         }
         return MixerModel.players(people, filter, COLLAPSED);
     }

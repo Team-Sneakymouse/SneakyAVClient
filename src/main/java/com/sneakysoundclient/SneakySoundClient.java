@@ -29,9 +29,9 @@ public final class SneakySoundClient implements ClientModInitializer {
     public static final int PROTOCOL = 1;
     /**
      * Sent after the version in HELLO (servers before these ignore the extra bytes): {@link #RESTARTS_DOWNLOADS},
-     * {@link #HAVE_AFTER_DOWNLOAD}, {@link #PLAY_REPORTS} and {@link #PLAYS_VOICES}.
+     * {@link #HAVE_AFTER_DOWNLOAD}, {@link #PLAY_REPORTS}, {@link #PLAYS_VOICES} and {@link #SHOWS_NAMES}.
      */
-    public static final int FEATURES = 15;
+    public static final int FEATURES = 31;
     /** A download whose chunk count changes starts over, so the server may use any chunk size. */
     public static final int RESTARTS_DOWNLOADS = 1;
     /** HAVE is sent once a downloaded file is verified and stored, so the server knows it has arrived. */
@@ -40,11 +40,13 @@ public final class SneakySoundClient implements ClientModInitializer {
     public static final int PLAY_REPORTS = 4;
     /** Voices can be handed over from voice chat to this mod ({@link VoiceEngine}), once it says ENGINE (ready). */
     public static final int PLAYS_VOICES = 8;
+    /** The players' list shows character names: without this the server sends no NAMES. */
+    public static final int SHOWS_NAMES = 16;
 
     // Serverbound types
     static final int HELLO = 0, PING = 1, WANT = 2, HAVE = 3, VOCAL = 4, STARTED = 5, FAILED = 6, VOICE_STATE = 7, ENGINE = 8;
     // Clientbound types
-    static final int WELCOME = 0, PONG = 1, OFFER = 2, CHUNK = 3, PLAY = 4, STOP = 5, VOICES = 6;
+    static final int WELCOME = 0, PONG = 1, OFFER = 2, CHUNK = 3, PLAY = 4, STOP = 5, VOICES = 6, NAMES = 7;
 
     public static final Clock CLOCK = new Clock();
     public static FileCache cache;
@@ -96,6 +98,7 @@ public final class SneakySoundClient implements ClientModInitializer {
             } finally {
                 cache.clearPartials(); // whatever the plays did: no half-download goes on to the next server
                 VOICES_ENGINE.disconnected();
+                client.execute(CharacterNames.LIVE::clear); // after whatever NAMES was still to be read
                 client.execute(MixerVolumes::flush);
                 client.execute(AudioScreen.RETURN::forget);
             }
@@ -210,6 +213,7 @@ public final class SneakySoundClient implements ClientModInitializer {
                         in.readFloat(), in.readBoolean(), connection, payload.receivedNanos());
                 case STOP -> Playback.stop(in.readLong());
                 case VOICES -> VOICES_ENGINE.operations(VoiceOps.read(in), connection);
+                case NAMES -> CharacterNames.LIVE.read(in);
                 default -> { } // unknown types are ignored
             }
         } catch (Exception e) {

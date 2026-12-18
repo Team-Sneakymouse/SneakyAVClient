@@ -22,7 +22,7 @@ class HelloTest {
             assertEquals(1, in.readInt());
             assertEquals("0.2.0", in.readUTF());
             assertEquals(SneakySoundClient.RESTARTS_DOWNLOADS | SneakySoundClient.HAVE_AFTER_DOWNLOAD | SneakySoundClient.PLAY_REPORTS
-                    | SneakySoundClient.PLAYS_VOICES, in.readInt());
+                    | SneakySoundClient.PLAYS_VOICES | SneakySoundClient.SHOWS_NAMES, in.readInt());
             assertEquals(0, in.available());
         }
     }
