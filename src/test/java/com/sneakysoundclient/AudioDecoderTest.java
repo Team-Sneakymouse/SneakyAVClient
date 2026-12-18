@@ -220,6 +220,34 @@ class AudioDecoderTest {
     }
 
     @Test
+    void aWavFloodedWithChunksIsRefusedAfterABoundedNumber(@TempDir Path dir) throws Exception {
+        int chunks = 2000;
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(12 + 8 * chunks + 24 + 8 + 200).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes()).putInt(b.capacity() - 8).put("WAVE".getBytes());
+        for (int i = 0; i < chunks; i++) b.put("JUNK".getBytes()).putInt(0);
+        b.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1).putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16);
+        b.put("data".getBytes()).putInt(200).put(new byte[200]);
+        IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(write(dir, "flood.wav", b.array())));
+        assertTrue(e.getMessage().contains("chunks"), e.getMessage());
+        // a few chunks before the audio are fine
+        java.nio.ByteBuffer few = java.nio.ByteBuffer.allocate(12 + 8 * 10 + 24 + 8 + 200).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        few.put("RIFF".getBytes()).putInt(few.capacity() - 8).put("WAVE".getBytes());
+        for (int i = 0; i < 10; i++) few.put("JUNK".getBytes()).putInt(0);
+        few.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1).putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16);
+        few.put("data".getBytes()).putInt(200).put(new byte[200]);
+        Pcm pcm = AudioDecoder.decode(write(dir, "few.wav", few.array()));
+        assertEquals(100, pcm.length);
+        pcm.free();
+    }
+
+    @Test
+    void aWavWithAnEmptyDataChunkHasNoAudioAsOnTheServer(@TempDir Path dir) throws Exception {
+        byte[] empty = wavBytes(1, 1, 1, 48_000, 16, new byte[0], false);
+        byte[] trailing = java.util.Arrays.copyOf(empty, empty.length + 400); // bytes after it don't count
+        assertThrows(IOException.class, () -> AudioDecoder.decode(write(dir, "empty.wav", trailing)));
+    }
+
+    @Test
     void aMidiFileCalledWavIsRefusedWithoutJavaSound(@TempDir Path dir) throws Exception {
         // a standard MIDI file: Java Sound's readers would synthesize it; nothing here hands bytes to them
         byte[] midi = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, 0, 4, 0, (byte) 0xFF, 0x2F, 0};

@@ -509,6 +509,7 @@ public final class AudioDecoder {
 
     /** PCM WAV's sample formats: format 1, or EXTENSIBLE whose subformat GUID is PCM's. */
     private static final int WAVE_PCM = 1;
+    static final int MAX_WAV_CHUNKS = 1024;
     private static final int WAVE_EXTENSIBLE = 0xFFFE;
     /** The PCM subformat GUID after its first two bytes (00000001-0000-0010-8000-00aa00389b71). */
     private static final byte[] PCM_GUID_TAIL = {0, 0, 0, 0, 0x10, 0, (byte) 0x80, 0, 0, (byte) 0xAA, 0, 0x38, (byte) 0x9B, 0x71};
@@ -525,7 +526,11 @@ public final class AudioDecoder {
         int channels = 0;
         int rate = 0;
         int bits = 0;
+        int chunks = 0;
         while (true) {
+            // a real file has a handful; the server refuses past the same number
+            if (++chunks > MAX_WAV_CHUNKS) throw new IOException("WAV file has more than " + MAX_WAV_CHUNKS + " chunks before its audio");
+            if (chunks % 256 == 0) out.check();
             if (fileBytes - at < 8) throw new IOException("WAV file has no data chunk");
             byte[] chunk = readFully(in, 8);
             at += 8;
