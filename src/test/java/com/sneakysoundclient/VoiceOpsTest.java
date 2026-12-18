@@ -98,7 +98,7 @@ class VoiceOpsTest {
         VoiceOps.Place point = PLAY.place();
         for (VoiceOps.Play bad : List.of(
                 with(0, -1, 48_000, 1f, 1f, point), with(VoiceOps.MAX_LENGTH + 1, -1, 48_000, 1f, 1f, point), with(960, 960, 48_000, 1f, 1f, point),
-                with(960, -2, 48_000, 1f, 1f, point), with(960, -1, 0, 1f, 1f, point), with(960, -1, Resampler.MAX_RATE + 1, 1f, 1f, point),
+                with(960, -2, 48_000, 1f, 1f, point), with(960, -1, 11_999, 1f, 1f, point), with(960, -1, 192_001, 1f, 1f, point),
                 with(960, -1, 48_000, Float.NaN, 1f, point), with(960, -1, 48_000, -1f, 1f, point), with(960, -1, 48_000, 1f, 1.5f, point),
                 with(960, -1, 48_000, 1f, 1f, new VoiceOps.Place(VoiceOps.Place.Kind.POINT, 0, 0, 0, 0, Float.NaN)))) {
             assertFalse(bad.valid(), bad.toString());

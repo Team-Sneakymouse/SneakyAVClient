@@ -121,6 +121,24 @@ class ClipStreamTest {
     }
 
     @Test
+    void startingAndStoppingVoicesFastDoesntPileUpThreads() throws Exception {
+        // each would skip through ten minutes of filling if it weren't stopped
+        Path file = ramp(dir, 5000);
+        java.util.List<ClipStream> streams = new java.util.ArrayList<>();
+        for (int i = 0; i < 500; i++) {
+            streams.add(new ClipStream(play(i, VoiceOps.MAX_LENGTH, 0), source(file), VoiceOps.MAX_LENGTH - 1).begin());
+        }
+        long threads = Thread.getAllStackTraces().keySet().stream().filter(t -> t.getName().equals("SneakySoundClient voice decoder")).count();
+        assertTrue(threads > 0 && threads <= VoiceEngine.MAX_VOICES, threads + " threads");
+        streams.forEach(ClipStream::close);
+        VoiceOps.Play play = play(1, 5000, -1);
+        try (ClipStream next = new ClipStream(play, source(file), 0).begin()) {
+            check(next, play, 5000, 0, 5000);
+        }
+        assertNull(streams.getLast().failure());
+    }
+
+    @Test
     void closingEndsTheThreadWhereverItIs() throws Exception {
         Path file = ramp(dir, 900_000);
         ClipStream stream = new ClipStream(play(1, 900_000, 0), source(file), 0);

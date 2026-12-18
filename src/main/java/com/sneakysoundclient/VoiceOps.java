@@ -12,6 +12,8 @@ final class VoiceOps {
     static final int MAX_OPS = 512;
     /** The longest clip: the longest track at half its pitch, and the silence that fills its last frame. */
     static final int MAX_LENGTH = AudioDecoder.MAX_SECONDS * AudioDecoder.RATE * 2 + 960;
+    /** Pitches of a quarter to four times, where servers use a half to two: a rate near 0 would stretch a moment to hours. */
+    static final int MIN_RATE = AudioDecoder.RATE / 4, MAX_RATE = AudioDecoder.RATE * 4;
     static final float MAX_GAIN = 64f;
 
     static final int READY = 0, PLAYING = 1, FAILED = 2;
@@ -30,7 +32,7 @@ final class VoiceOps {
         /** Whether its numbers make sense; if not, it can't be played. */
         boolean valid() {
             return length > 0 && length <= MAX_LENGTH && loopFrom >= -1 && loopFrom < length
-                    && rate > 0 && rate <= Resampler.MAX_RATE
+                    && rate >= MIN_RATE && rate <= MAX_RATE
                     && gain >= 0 && gain <= MAX_GAIN && level >= 0 && level <= 1 && place.valid();
         }
 

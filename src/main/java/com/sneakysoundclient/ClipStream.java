@@ -3,6 +3,9 @@ package com.sneakysoundclient;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * A voice's samples along its timeline (its clip, then its loop over and over), decoded a little ahead of where the
@@ -19,6 +22,20 @@ final class ClipStream implements AutoCloseable {
     static final int RING = 2 * AudioDecoder.RATE;
     static final int KEPT = 10 * AudioDecoder.RATE;
     private static final int BLOCK = 960;
+    /**
+     * Every stream decodes on one of these, so however fast a server starts and stops voices there are never more
+     * threads than voices: the rest wait for one that's closed to get out.
+     */
+    private static final ThreadPoolExecutor DECODERS = new ThreadPoolExecutor(VoiceEngine.MAX_VOICES, VoiceEngine.MAX_VOICES,
+            10, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+                Thread thread = new Thread(task, "SneakySoundClient voice decoder");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    static {
+        DECODERS.allowCoreThreadTimeOut(true);
+    }
 
     /** Where the file is, held in the cache from {@link #open} until {@link #close}. */
     interface Source extends AutoCloseable {
@@ -70,14 +87,13 @@ final class ClipStream implements AutoCloseable {
     }
 
     ClipStream begin() {
-        Thread thread = new Thread(this::run, "SneakySoundClient voice " + play.voice());
-        thread.setDaemon(true);
-        thread.start();
+        DECODERS.execute(this::run);
         return this;
     }
 
     /** Decodes until the timeline ends or it's closed. Tests call it on a thread of theirs. */
     void run() {
+        if (closed) return;
         try (source) {
             Path file = source.open();
             if (file == null) throw new NoFile();
@@ -175,6 +191,7 @@ final class ClipStream implements AutoCloseable {
 
         @Override
         public void put(float sample) throws IOException {
+            if (seen % BLOCK == 0 && closed) throw new CancellationException(); // also while it only skips or pads
             if (seen >= play.length()) throw new Enough();
             if (seen++ < position) return;
             block[filled++] = whole(sample);

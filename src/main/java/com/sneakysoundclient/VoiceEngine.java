@@ -234,7 +234,7 @@ final class VoiceEngine {
 
     private void broken(Throwable e) {
         SneakySoundClient.LOGGER.warn("Voices stopped, back to voice chat for them", e);
-        close("it broke: " + e);
+        close("an error");
     }
 
     private void open(java.util.function.Supplier<Speaker> opener) {
@@ -244,7 +244,7 @@ final class VoiceEngine {
             speaker = opener.get();
             SneakySoundClient.LOGGER.info("Voices can play on Minecraft's sound device");
         } catch (Exception | LinkageError e) {
-            reason = "no sound: " + e.getMessage();
+            reason = "can't use this sound device"; // what went wrong stays in the log here
             SneakySoundClient.LOGGER.info("Voices stay on voice chat: {}", e.toString());
         }
         clocks = 0;
@@ -438,7 +438,9 @@ final class VoiceEngine {
         java.io.IOException failure = voice.stream.failure();
         if (failure == null) return false;
         SneakySoundClient.LOGGER.info("Can't play {}: {}", voice.play.hash(), failure.toString());
-        fail(voice.play.voice(), failure instanceof ClipStream.NoFile ? VoiceOps.NO_FILE : VoiceOps.UNPLAYABLE, String.valueOf(failure.getMessage()));
+        // only what kind of failure: an error's own words can name folders on this computer
+        if (failure instanceof ClipStream.NoFile) fail(voice.play.voice(), VoiceOps.NO_FILE, "not in the cache");
+        else fail(voice.play.voice(), VoiceOps.UNPLAYABLE, "can't be decoded");
         return true;
     }
 
