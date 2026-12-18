@@ -89,8 +89,12 @@ public final class Playback implements Runnable {
     private volatile boolean stopped;
     /** Getting ready, ready (it plays), or out of time. */
     private final AtomicInteger state = new AtomicInteger(PREPARING);
-    /** STARTED or FAILED went to the server. */
-    private final AtomicBoolean reported = new AtomicBoolean();
+    /** STARTED is queued for the server: it goes on the client thread, if the play is still current then. */
+    private final AtomicBoolean startedQueued = new AtomicBoolean();
+    /** STARTED went out (set on the client thread as it goes). */
+    private volatile boolean startedSent;
+    /** FAILED went or is queued: at most one per play, before or after STARTED. */
+    private final AtomicBoolean failed = new AtomicBoolean();
     /** What it's waiting for, to say why if it runs out of time. */
     private volatile String waitingFor = "too many tracks playing at once";
     /** The local time the PLAY's start is at; set once the clock is synced. */
@@ -199,16 +203,34 @@ public final class Playback implements Runnable {
     }
 
     /**
-     * Couldn't play: logged, and for karaoke the server is told once (it ends the karaoke and unmutes the singer),
-     * unless STARTED went first or the server stopped it.
+     * Couldn't play, or stopped playing other than at its end: logged, and for karaoke the server is told once (it ends
+     * the karaoke and unmutes the singer), before STARTED or after it, unless the server stopped it.
      */
     private void fail(String reason) {
-        if (stopped || !reported.compareAndSet(false, true)) return;
+        if (stopped || !failed.compareAndSet(false, true)) return;
         SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
-        if (karaoke) send.send(connection, SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
+        if (karaoke) sendFailed(reason, () -> !stopped);
+    }
+
+    private void sendFailed(String reason, BooleanSupplier still) {
+        send.send(connection, SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
             out.writeLong(playId);
             out.writeUTF(reason);
-        }), () -> true);
+        }), still);
+    }
+
+    /**
+     * A karaoke play that ended on its own. Without a frame played that's a failure; with STARTED queued but not out yet
+     * (a short or late track ends before the client thread got to it, and STARTED then finds the play gone), FAILED
+     * goes instead. The client thread takes them in order, so it goes only if STARTED didn't.
+     */
+    private void ended() {
+        if (stopped) return;
+        if (!startedQueued.get()) {
+            fail("the track ended before it played");
+        } else if (failed.compareAndSet(false, true)) {
+            sendFailed("the track ended before it started", () -> !stopped && !startedSent);
+        }
     }
 
     /**
@@ -265,7 +287,7 @@ public final class Playback implements Runnable {
         } finally {
             thread = null;
             if (decode != null) decode.leave();
-            if (karaoke) fail("the track ended before it played"); // nothing if STARTED or FAILED went, or STOP came
+            if (karaoke) ended(); // nothing if STARTED went, FAILED did, or STOP came
             ACTIVE.remove(playId, this);
             ScheduledFuture<?> e = expiry;
             if (e != null) e.cancel(false);
@@ -314,8 +336,12 @@ public final class Playback implements Runnable {
                 fail("voice chat is turned off");
                 return;
             }
-            if (karaoke && !stopped && reported.compareAndSet(false, true)) {
-                sendWhileCurrent(SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)));
+            if (karaoke && !stopped && !failed.get() && startedQueued.compareAndSet(false, true)) {
+                send.send(connection, SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)), () -> {
+                    if (!current()) return false;
+                    startedSent = true;
+                    return true;
+                });
             }
             next += FRAME;
         }

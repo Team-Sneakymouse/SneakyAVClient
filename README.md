@@ -30,9 +30,11 @@ What it does:
   Late starts skip ahead. Plays share 4 threads; one whose file, clock or decoding isn't ready 30 s after the `PLAY`
   arrived gives up, even while it waits for a thread. A `PLAY` with a volume that isn't above 0, a negative start, or
   a start over 30 s after it arrived or more than the longest track ago is turned down.
-- Karaoke: says `STARTED` once the track is audible (the server mutes your normal voice then) or `FAILED` with a
-  reason, once; a play that ends before its first frame without a `STOP` says `FAILED`, and so does one while
-  voice chat is turned off or not set up yet (it would play nothing). Nothing queued for a play
+- Karaoke: says `STARTED` once the track is audible (the server mutes your normal voice then), and `FAILED` with a
+  reason at most once: before `STARTED`, or after it if playing stops other than at the track's end (voice chat
+  turned off, an error), so the server unmutes. A play that ends before its first frame, or on its own before its
+  `STARTED` went out, says `FAILED` too, and so does one while voice chat is turned off or not set up yet (it would
+  play nothing). After a `STOP` nothing is said. Nothing queued for a play
   goes once it's stopped. While a frame of the track went out in the last 100 ms, each mic frame from SVC's `ClientSoundEvent` (SVC fires it only for what it
   sends to the server itself: push-to-talk held or voice activated, not muted or disabled) is Opus-encoded
   (Concentus, bundled) and sent as `VOCAL`, stamped with the track position you were hearing.

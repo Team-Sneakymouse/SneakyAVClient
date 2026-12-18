@@ -126,6 +126,81 @@ class PlaybackTest {
         assertEquals(List.of("STARTED 9"), sent);
         assertTrue(until(() -> Playback.active() == 0, 2 * SECOND), "half a second of track");
         assertNull(Playback.karaoke(), "after the track: not forwarded");
+        assertEquals(List.of("STARTED 9"), sent, "its natural end says nothing more");
+    }
+
+    @Test
+    void karaokeThatStopsPlayingMidTrackSaysFailedAfterStarted() throws Exception {
+        // the singer would otherwise stay muted for the rest of the track
+        java.util.concurrent.atomic.AtomicBoolean off = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
+        VoiceOutput.set(new VoiceOutput() {
+            @Override
+            public java.util.function.Consumer<short[]> openChannel() {
+                return frame -> {
+                    if (frames.incrementAndGet() == 5) off.set(true); // turned off a few frames in
+                };
+            }
+
+            @Override
+            public boolean disabled() {
+                return off.get();
+            }
+        });
+        String hash = cached(null);
+        Playback.start(9L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> sent.size() >= 2, 2 * SECOND), sent.toString());
+        assertEquals(List.of("STARTED 9", "FAILED 9 voice chat is turned off"), sent);
+
+        sent.clear();
+        frames.set(0);
+        VoiceOutput.set(() -> frame -> {
+            if (frames.incrementAndGet() == 5) throw new IllegalStateException("voice chat broke");
+        });
+        Playback.start(10L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> sent.size() >= 2 && Playback.active() == 0, 2 * SECOND), sent.toString());
+        assertEquals(List.of("STARTED 10", "FAILED 10 playback failed: IllegalStateException"), sent);
+    }
+
+    @Test
+    void aTrackThatEndsBeforeItsStartedWentOutSaysFailedInstead() throws Exception {
+        String hash = cached(null);
+        List<BooleanSupplier> pending = new CopyOnWriteArrayList<>();
+        List<String> types = new CopyOnWriteArrayList<>();
+        Playback.send = (connection, bytes, still) -> { // held, like the client thread's queue
+            pending.add(still);
+            types.add(bytes[0] == SneakySoundClient.STARTED ? "STARTED" : "FAILED");
+        };
+        Playback.start(9L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> Playback.active() == 0, 2 * SECOND), "half a second of track, played out");
+        assertEquals(List.of("STARTED", "FAILED"), types);
+        // the client thread gets to them only now: STARTED finds the play over, so FAILED goes
+        assertFalse(pending.get(0).getAsBoolean(), "STARTED after the end: not sent");
+        assertTrue(pending.get(1).getAsBoolean(), "FAILED: the server never heard STARTED");
+
+        // STARTED that did go first: the FAILED queued at the end stays back
+        pending.clear();
+        types.clear();
+        Playback.send = (connection, bytes, still) -> {
+            if (bytes[0] == SneakySoundClient.STARTED) {
+                assertTrue(still.getAsBoolean(), "STARTED goes at once");
+            } else {
+                pending.add(still);
+            }
+        };
+        Playback.start(10L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> Playback.active() == 0, 2 * SECOND));
+        assertEquals(1, pending.size());
+        assertFalse(pending.get(0).getAsBoolean(), "STARTED went: nothing more");
+
+        // stopped by the server: nothing at all
+        pending.clear();
+        Playback.send = (connection, bytes, still) -> pending.add(still);
+        Playback.start(11L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> !pending.isEmpty(), 2 * SECOND));
+        Playback.stop(11L);
+        assertTrue(until(() -> Playback.active() == 0, 2 * SECOND));
+        for (BooleanSupplier still : pending) assertFalse(still.getAsBoolean(), "stopped: nothing goes");
     }
 
     @Test
