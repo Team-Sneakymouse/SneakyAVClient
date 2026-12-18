@@ -13,6 +13,7 @@ import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
@@ -103,6 +104,18 @@ final class MixerView {
         PlayerInfo info = connection == null ? null : connection.getPlayerInfo(id);
         Component shown = info == null ? null : info.getTabListDisplayName();
         return shown == null ? "" : shown.getString().trim();
+    }
+
+    /**
+     * Their head: from the tab list, else from their player as loaded around you, which keeps it where a tab list plugin
+     * lists players under other ids, else the default one, so the names still line up.
+     */
+    private PlayerSkin skin(UUID id) {
+        ClientPacketListener connection = minecraft.getConnection();
+        PlayerInfo info = connection == null ? null : connection.getPlayerInfo(id);
+        if (info != null) return info.getSkin();
+        Player loaded = minecraft.level == null ? null : minecraft.level.getPlayerByUUID(id);
+        return loaded instanceof AbstractClientPlayer player ? player.getSkin() : DefaultPlayerSkin.get(id);
     }
 
     /** A player's row whose player has left: it keeps its place and does nothing. */
@@ -204,10 +217,7 @@ final class MixerView {
         int textX = left + (entry.mix() != null ? 14 : 6);
         boolean talking = false;
         if (entry.player() != null) {
-            PlayerInfo info = minecraft.getConnection() == null ? null : minecraft.getConnection().getPlayerInfo(entry.player());
-            // the default head for someone the server doesn't list, so the names still line up
-            PlayerSkin skin = info == null ? DefaultPlayerSkin.get(entry.player()) : info.getSkin();
-            PlayerFaceExtractor.extractRenderState(graphics, skin, textX, y + (ROW - FACE) / 2, FACE);
+            PlayerFaceExtractor.extractRenderState(graphics, skin(entry.player()), textX, y + (ROW - FACE) / 2, FACE);
             textX += FACE + 5;
             talking = voice.talking(entry.player());
         }
