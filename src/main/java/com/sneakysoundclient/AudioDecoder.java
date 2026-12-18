@@ -235,6 +235,13 @@ public final class AudioDecoder {
     static final long MAX_SETUP_BYTES = 64L << 20;
     /** A java object's header and a few fields. */
     private static final long OBJECT = 32;
+    /**
+     * The small things JOrbis makes for any stream (its states, window holders, a packet buffer): under 10 KB measured,
+     * with room to spare. VorbisCorpusTest checks the estimate against what JOrbis really allocates.
+     */
+    private static final long SMALL_OBJECTS = 32L * 1024;
+    /** DspState's output buffer, samples a channel (pcm_storage), whatever the block size. */
+    private static final long DSP_PCM_SAMPLES = 8192;
     /** Floor 1's look: a handful of arrays of VIF_POSIT + 2. */
     private static final long FLOOR1_LOOK_BYTES = 8 * ((16 + 4 * 65 + 7) & ~7L) + OBJECT;
     /** What JOrbis may allocate for a setup header's codebooks, in 4-byte values: tens of MB at most. */
@@ -260,6 +267,10 @@ public final class AudioDecoder {
         int books = in.read(8) + 1;
         int[] dims = new int[books];
         long values = 0;
+        // what JOrbis 0.0.17 makes for the books: StaticCodeBook.unpack's lengths and quantized values, then
+        // CodeBook.init_decode's unpacked vectors, decode tree (ptr0, ptr1: 2 * entries each), codewords (make_words)
+        // and fast lookup tables (tab, tabl: 2^max(5, ilog(entries) - 4) each)
+        long bookBytes = ints(books);
         for (int b = 0; b < books; b++) {
             if (in.read(24) != 0x564342) throw new IOException("broken Vorbis codebook");
             int dim = in.read(16);
@@ -269,6 +280,8 @@ public final class AudioDecoder {
             dims[b] = dim;
             values += entries * 4; // lengths, codewords, the decode tree
             if (values > MAX_BOOK_VALUES) throw new IOException("Vorbis codebooks too big");
+            int tabn = Math.max(5, ilog(entries) - 4);
+            bookBytes += ints(entries) + 2 * ints(2 * entries) + ints(entries) + ints(33) + 2 * ints(1L << tabn) + 3 * OBJECT;
             if (in.read(1) == 1) { // ordered: runs of entries of each length
                 in.read(5);
                 long entry = 0;
@@ -295,6 +308,7 @@ public final class AudioDecoder {
                 long quantvals = lookup == 1 ? lookup1Values(entries, dim) : entries * dim;
                 values += quantvals + entries * dim; // and JOrbis unpacks every entry's vector
                 if (values > MAX_BOOK_VALUES) throw new IOException("Vorbis codebooks too big");
+                bookBytes += ints(quantvals) + ints(entries * dim);
                 in.skip(quantvals * bits); // they're in the packet
             } else if (lookup != 0) {
                 throw new IOException("broken Vorbis codebook");
@@ -399,8 +413,14 @@ public final class AudioDecoder {
         // Everything synthesis_init will take, in one sum: the codebooks, every mode's own copy of its mapping's floor
         // and residue looks (a few hundred modes and submaps can repeat a table that passed on its own a thousand
         // times), and the per-channel and per-block buffers.
-        long bytes = values * 4 + (long) books * 6 * OBJECT;
-        bytes += (long) ident.channels() * ident.blocksize(1) * 4 * 4 + (long) ident.blocksize(1) * 4 * 8;
+        long bytes = bookBytes + SMALL_OBJECTS;
+        long shortBlock = ident.blocksize(0);
+        long longBlock = ident.blocksize(1);
+        // DspState.init: an MDCT for each block size (bit reversal n/4, trig n + n/4), the windows (one short, four
+        // long), and 8192 samples of output a channel whatever the block size; Block's own samples, a long block a channel
+        for (long n : new long[] {shortBlock, longBlock}) bytes += ints(n / 4) + ints(n + n / 4) + 2 * OBJECT;
+        bytes += ints(shortBlock) + 4 * ints(longBlock) + 8 * ints(2);
+        bytes += ident.channels() * (ints(DSP_PCM_SAMPLES) + ints(longBlock)) + 2 * ints(ident.channels()) + 4 * OBJECT;
         int modes = in.read(6) + 1;
         for (int i = 0; i < modes; i++) {
             int blockflag = in.read(1);
@@ -408,7 +428,8 @@ public final class AudioDecoder {
             in.read(16); // transform type
             int mapping = in.read(8);
             if (mapping >= mappings) throw new IOException("broken Vorbis mode");
-            bytes += 8 * OBJECT;
+            // Mapping0.look: the look, and six arrays of one per submap
+            bytes += 2 * OBJECT + 6 * ints(submapFloors[mapping].length);
             for (int m = 0; m < submapFloors[mapping].length; m++) {
                 bytes += floorBytes[submapFloors[mapping][m]][blockflag] + residueBytes[submapResidues[mapping][m]];
             }
