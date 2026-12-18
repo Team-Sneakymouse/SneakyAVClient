@@ -5,6 +5,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Collection;
@@ -46,7 +47,9 @@ final class HeardSliders {
     HeardSliders(Path file) {
         this.file = file;
         try {
-            if (Files.exists(file)) Files.readAllLines(file, StandardCharsets.ISO_8859_1).stream().map(String::trim).filter(id -> ID.matcher(id).matches()).limit(MOST).forEach(ids::add);
+            Files.readAllLines(file, StandardCharsets.ISO_8859_1).stream().map(String::trim).filter(id -> ID.matcher(id).matches()).limit(MOST).forEach(ids::add);
+        } catch (NoSuchFileException e) {
+            // nothing heard yet
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Couldn't read {}, so it stays as it is: {}", file, e.toString());
             readable = false;

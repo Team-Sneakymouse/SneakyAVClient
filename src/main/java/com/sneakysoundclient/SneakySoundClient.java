@@ -108,9 +108,9 @@ public final class SneakySoundClient implements ClientModInitializer {
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             MixerVolumes.flush();
-            HeardSliders.live().save(null);
             Config.saveKaraokeLatency();
             VOICES_ENGINE.end();
+            HeardSliders.live().save(null); // after the last voice that could add one
             cache.close();
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -123,6 +123,7 @@ public final class SneakySoundClient implements ClientModInitializer {
             HeardSliders.live().save(System.nanoTime());
             if (AudioScreen.RETURN.closed(client.gui.screen(), theirs) && client.player != null) client.gui.setScreen(new AudioScreen());
         });
+        HeardSliders.live(); // read here, not on voice chat's sound thread
         if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());
         AudioKey.register();
         VOICES_ENGINE.begin();
