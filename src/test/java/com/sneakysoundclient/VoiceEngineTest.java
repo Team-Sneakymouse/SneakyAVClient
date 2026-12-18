@@ -631,17 +631,59 @@ class VoiceEngineTest {
     }
 
     @Test
-    void aLevelBetweenStartAndTheSwitchFadesFromFull() throws Exception {
-        prepared(voice(1, 0, 0));
-        send(new VoiceOps.Start(1, around.server() + 250 * MS, 0));
+    void aLevelBetweenStartAndTheSwitchHasFadedUntilItComesIn() throws Exception {
+        VoiceOps.Play play = voice(1, 0, 0);
+        prepared(play);
+        long at = around.server() + 250 * MS;
+        send(new VoiceOps.Start(1, at, 0));
         send(new VoiceOps.Level(1, 0f, 1000));
         pass(800);
+        assertRamp(play, at, 130, 1f, 1000);
+    }
+
+    @Test
+    void aSecondLevelBeforeTheSwitchGoesOnFromWhereTheFirstGotTo() throws Exception {
+        VoiceOps.Play play = voice(1, 0, 0);
+        prepared(play);
+        long at = around.server() + 500 * MS;
+        send(new VoiceOps.Start(1, at, 0));
+        send(new VoiceOps.Level(1, 0f, 400));
+        pass(100);
+        send(new VoiceOps.Level(1, 0f, 1000)); // from three quarters
+        pass(1000);
+        assertRamp(play, at, 280, 0.75f, 1000);
+    }
+
+    @Test
+    void aLevelWhileTheSpeakerWaitsForTheStartIsDownInTime() throws Exception {
+        VoiceOps.Play play = voice(1, 0, 0);
+        prepared(play);
+        long at = around.server() + 190 * MS;
+        send(new VoiceOps.Start(1, at, 0));
+        pass(40);
+        assertEquals(1, speaker.voices.size(), "handed over");
+        send(new VoiceOps.Level(1, 0f, 500)); // 150 ms before it's heard
+        pass(900);
         List<float[]> blocks = speaker.voices.getFirst().blocks;
-        float first = blocks.getFirst()[0] * 32768f;
-        for (int i : new int[] {10, 20}) {
-            float full = (first - 1 + i * 960) % 20_011 + 1;
-            assertEquals(full * (1 - i / 50f), blocks.get(i)[0] * 32768f, full * 0.01f, "block " + i);
+        int queued = 6; // went to the speaker before it came
+        assertTrue(blocks.get(queued)[0] > 0);
+        float[] last = blocks.get(queued + (500 - 150) / 20 + 1);
+        for (float sample : last) assertEquals(0f, sample);
+    }
+
+    /** The voice comes in {@code before} ms into a ramp from {@code from} to nothing, at the sample the timeline says. */
+    private void assertRamp(VoiceOps.Play play, long at, int before, float from, int millis) {
+        List<float[]> blocks = speaker.voices.getFirst().blocks;
+        long first = (at - play.anchorNanos()) * 48 / 1_000_000;
+        int checked = 0;
+        for (int i = 0; i < 25; i++) {
+            float full = (first + i * 960L) % 20_011 + 1;
+            if (full < 2000) continue; // too quiet to tell, or just where the test's signal starts over
+            float level = from * (1 - (before + i * 20) / (float) millis);
+            assertEquals(level, blocks.get(i)[0] * 32768f / full, 0.02f, "block " + i);
+            checked++;
         }
+        assertTrue(checked > 15);
     }
 
     @Test

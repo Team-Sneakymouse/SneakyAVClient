@@ -27,6 +27,8 @@ final class VoiceEngine {
     static final int TOO_LATE = AudioDecoder.RATE / 50;
     /** A voice is handed to the speaker this long before it starts (200 ms). */
     private static final int HAND_OVER = AudioDecoder.RATE / 5;
+    /** How much later than it comes a LEVEL is heard on a voice that plays, as that much is with the speaker already. Voice chat's are as late. */
+    private static final int LEVEL_DELAY = AlSpeaker.BUFFERS * VoiceTrack.BLOCK;
     /** After running dry, sound goes on this much later (60 ms). */
     private static final int RESUME = AudioDecoder.RATE * 60 / 1000;
     /** Silence in place of what wasn't decoded in time, before the voice is given up (2 s). */
@@ -88,8 +90,9 @@ final class VoiceEngine {
         final VoiceOps.Play play;
         VoiceOps.Place place;
         float level;
-        /** A LEVEL between START and the hand-over. */
+        /** A LEVEL before the hand-over, from {@link #level} and a frame on. */
         VoiceOps.Level ramp;
+        long rampAt;
         ClipStream stream;
         boolean saidReady;
         VoiceOps.Start start;
@@ -111,6 +114,17 @@ final class VoiceEngine {
             this.play = play;
             place = play.place();
             level = play.level();
+        }
+
+        /** How loud it is at a frame, before it's handed over: a ramp runs though it isn't heard yet. */
+        float levelAt(long frame) {
+            if (ramp == null) return level;
+            long left = Math.min(rampLeft(frame), frames(ramp.rampMillis()));
+            return left <= 0 ? ramp.level() : ramp.level() + (level - ramp.level()) * left / frames(ramp.rampMillis());
+        }
+
+        long rampLeft(long frame) {
+            return ramp == null ? 0 : rampAt + frames(ramp.rampMillis()) - frame;
         }
 
         /** Ends what's queued too, from {@code at} on, unless it ends sooner already. */
@@ -410,9 +424,17 @@ final class VoiceEngine {
             case VoiceOps.Level level -> {
                 Voice voice = voices.get(level.voice());
                 if (voice == null || !(level.level() >= 0 && level.level() <= 1)) return;
-                if (voice.track != null) voice.track.level(level.level(), frames(level.rampMillis()));
-                else if (voice.start == null) voice.level = level.level();
-                else voice.ramp = level; // starts in a moment: it fades from there
+                long from = now() + LEVEL_DELAY;
+                int ramp = frames(level.rampMillis());
+                if (voice.track == null) {
+                    voice.level = voice.levelAt(from);
+                    voice.ramp = level;
+                    voice.rampAt = from;
+                } else {
+                    // not heard yet: what's with the speaker stays as it is, and the rest is down as soon as it should be
+                    long gone = Math.min(ramp, voice.startFrame - now());
+                    voice.track.level(level.level(), gone <= 0 ? ramp : (int) Math.max(Math.min(ramp, VoiceTrack.BLOCK), ramp - gone));
+                }
             }
             case VoiceOps.Move move -> {
                 Voice voice = voices.get(move.voice());
@@ -554,8 +576,8 @@ final class VoiceEngine {
             fail(id, VoiceOps.FULL, "no sound source free");
             return false;
         }
-        voice.track = new VoiceTrack(voice.stream, voice.level, start, frames(voice.start.fadeMillis()));
-        if (voice.ramp != null) voice.track.level(voice.ramp.level(), frames(voice.ramp.rampMillis()));
+        voice.track = new VoiceTrack(voice.stream, voice.levelAt(start), start, frames(voice.start.fadeMillis()));
+        if (voice.rampLeft(start) > 0) voice.track.level(voice.ramp.level(), (int) voice.rampLeft(start));
         if (voice.stop != null) voice.track.stop(frameAt(voice.stop.atNanos()), frames(voice.stop.fadeMillis()));
         voice.startFrame = start;
         voice.nextFrame = start;
