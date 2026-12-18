@@ -118,7 +118,10 @@ public final class SneakySoundClient implements ClientModInitializer {
             VoiceChat voice = VoiceChat.get();
             if (voice == null) return;
             boolean theirs = voice.isOwnScreen(client.gui.screen());
-            if (client.player != null) MixerVolumes.tick(theirs);
+            if (client.player != null) {
+                MixerVolumes.tick(theirs);
+                HeardSliders.live().tick(voice, System.nanoTime());
+            }
             if (AudioScreen.RETURN.closed(client.gui.screen(), theirs) && client.player != null) client.gui.setScreen(new AudioScreen());
         });
         if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());

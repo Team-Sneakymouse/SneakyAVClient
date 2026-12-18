@@ -80,8 +80,8 @@ final class VoiceEngine {
 
         ClipStream.Source file(String hash);
 
-        /** Whether anyone is looking at the meters: nothing is worked out for them otherwise. */
-        default boolean metering() {
+        /** Whether anyone wants to know of sound on this slider: nothing is worked out for the meters otherwise. */
+        default boolean metering(String slider) {
             return false;
         }
 
@@ -697,7 +697,7 @@ final class VoiceEngine {
      */
     private void meter(Voice voice) {
         try {
-            if (!around.metering()) return;
+            if (!around.metering(voice.play.slider())) return;
             float near = nearness(voice);
             if (near <= 0) return;
             float peak = 0;

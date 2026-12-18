@@ -111,7 +111,7 @@ final class VoiceTesting {
         final List<String> heard = new ArrayList<>();
 
         @Override
-        public boolean metering() {
+        public boolean metering(String slider) {
             return metering;
         }
 

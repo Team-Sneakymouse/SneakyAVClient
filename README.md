@@ -111,8 +111,10 @@ Closing a voice chat screen opened from the menu, by its Back button or Escape, 
 
 On both volume tabs drag a slider to set it (it snaps to 100%, at most 400%), right-click it for 100%; the far left
 mutes. **Mute** silences a row and **Unmute** puts its old volume back, also after a restart. Click a header to fold it.
-Server sounds lists a slider once the server has added it, which SneakySendSound does when someone first hears something
-on it, and a group only while it has one, so nothing is given away early. A group has a volume on its header, and each slider in it is a share of that: music at 50% with Brickton at 50% plays
+Server sounds lists a slider once this player has heard something on it, and from then on whenever the server has it, so
+nothing is given away early and nothing old stays. A group is only there while it has one. Which were heard is in
+`config/sneakysoundclient-heard-sliders.txt`. Voice chat's own screen lists every slider the server has shown anyone.
+A group has a volume on its header, and each slider in it is a share of that: music at 50% with Brickton at 50% plays
 Brickton at 25%.
 
 | Group | Sliders whose id is |

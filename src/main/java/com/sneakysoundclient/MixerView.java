@@ -132,7 +132,7 @@ final class MixerView {
     private List<Row> build(List<VoiceChat.Account> accounts) {
         long now = System.nanoTime();
         if (!players) {
-            List<MixerModel.Sound> sounds = voice.sounds();
+            List<MixerModel.Sound> sounds = HeardSliders.live().among(voice.sounds(), voice);
             if (only()) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
             return MixerModel.sounds(sounds, filter, COLLAPSED);
         }
@@ -298,7 +298,7 @@ final class MixerView {
     private Component empty() {
         if (!filter.isBlank()) return Component.literal("Nothing matches");
         if (only()) return Component.literal("Nothing here is playing right now");
-        return Component.literal(players ? "Nobody else is here" : "This server has no sounds of its own");
+        return Component.literal(players ? "Nobody else is here" : "No sounds heard yet");
     }
 
     private Component footer() {
