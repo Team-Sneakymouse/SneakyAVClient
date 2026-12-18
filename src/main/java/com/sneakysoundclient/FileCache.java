@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class FileCache {
 
     static final long MAX_FILE_BYTES = 256L << 20;
+    /** The protocol's largest CHUNK data, 512 KiB (the server never makes a bigger one): a bigger chunk is dropped. */
     static final int MAX_CHUNK_BYTES = 512 << 10;
     static final int MAX_DOWNLOADS = 4;
     static final long MAX_QUEUED_BYTES = 16L << 20;
