@@ -413,4 +413,41 @@ class FileCacheTest {
         cache.awaitIdle();
         assertTrue(Files.exists(kept), "the download that needed the room is gone: nothing evicted for it");
     }
+
+    @Test
+    void everyFileCountsAtLeastItsMinimumSoTinyFilesCantPileUp(@TempDir Path dir) throws Exception {
+        Files.createDirectories(dir);
+        for (int i = 0; i < 5; i++) { // five tiny files from before, oldest first
+            byte[] tiny = new byte[100];
+            tiny[0] = (byte) i;
+            Path f = Files.write(dir.resolve(sha256(tiny) + ".ogg"), tiny);
+            Files.setLastModifiedTime(f, FileTime.fromMillis(1000L * (i + 1)));
+        }
+        FileCache cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> replies.add(h), 4000, FileCache.IDLE_NANOS, 1000);
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION); // 3000 bytes, and five at 1000 each: 8000 over 4000
+        cache.awaitIdle();
+        long left;
+        try (var files = Files.list(dir)) {
+            left = files.filter(f -> f.getFileName().toString().matches("[0-9a-f]{64}\\.ogg")).count();
+        }
+        assertEquals(1, left, "100 bytes each, but 1000 each against the quota: room for one beside the 3000");
+    }
+
+    @Test
+    void underTheQuotaTheFolderIsntLookedThroughAgainAndExpiredPinsGoWhenItIs(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        for (int i = 0; i < 10; i++) cache.pin("ab".repeat(31) + String.format("%02d", i), 1);
+        Thread.sleep(5);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.awaitIdle();
+        assertEquals(1, cache.scans, "the first look");
+        assertEquals(0, cache.pinnedCount(), "expired pins went with it");
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        byte[] second = Arrays.copyOf(FILE, 2500);
+        second[0] = 1;
+        ask(cache, second, sha256(second), CONNECTION);
+        send(cache, second, sha256(second), 1000, CONNECTION);
+        cache.awaitIdle();
+        assertEquals(1, cache.scans, "known to be far under the quota: no look, no sort");
+    }
 }

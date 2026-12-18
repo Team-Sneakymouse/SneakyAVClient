@@ -54,6 +54,8 @@ public final class FileCache {
     static final long MAX_QUEUED_BYTES = 16L << 20;
     static final int MAX_QUEUED_OFFERS = 16;
     static final long DEFAULT_MAX_CACHE_BYTES = 1L << 30;
+    /** Every file counts as at least this much against the quota: about 4096 files at most in the default 1 GiB. */
+    static final long MIN_FILE_CHARGE = 256 * 1024;
     static final int MIN_CHUNK_CHARGE = 4096;
     static final long IDLE_NANOS = 30_000_000_000L;
     /** How long a file stays after HAVE promised it: time for its PLAY to come. */
@@ -100,7 +102,13 @@ public final class FileCache {
     private final MusicFolders folders;
     private final Reply reply;
     private final long maxCacheBytes;
+    private final long minCharge;
     private final long idleNanos;
+    /**
+     * What the cached files count for, as the last look through the folder found and changed since by what this stored
+     * and deleted; -1 before the first look. Only for skipping that look while it's under the quota. IO thread only.
+     */
+    private long knownStored = -1;
     private final Map<String, Stored> verified = new ConcurrentHashMap<>();
     /** Added and finished on the IO thread; dropped from any thread (a disconnect), which its queued chunks then see. */
     private final Map<String, Download> downloads = new ConcurrentHashMap<>();
@@ -123,6 +131,11 @@ public final class FileCache {
     }
 
     FileCache(Path dir, MusicFolders folders, Reply reply, long maxCacheBytes, long idleNanos) {
+        this(dir, folders, reply, maxCacheBytes, idleNanos, maxCacheBytes == DEFAULT_MAX_CACHE_BYTES ? MIN_FILE_CHARGE : 0);
+    }
+
+    FileCache(Path dir, MusicFolders folders, Reply reply, long maxCacheBytes, long idleNanos, long minCharge) {
+        this.minCharge = minCharge;
         this.dir = dir;
         this.folders = folders;
         this.reply = reply;
@@ -332,6 +345,7 @@ public final class FileCache {
             }
             verified.put(d.hash, new Stored(file, d.size, true));
             pin(d.hash, PROMISED_NANOS);
+            if (knownStored >= 0) knownStored += charge(d.size); // a file replaced in place counts twice: a look sorts it
         }
         reply.send(d.connection, SneakySoundClient.HAVE, d.hash);
         evict(file);
@@ -398,19 +412,25 @@ public final class FileCache {
      * which pinned files can keep over the quota: then nothing more is downloaded until they can go.
      */
     private long evict(Path keep) {
+        // under the quota by what's known: no need to look through (and sort) the whole folder
+        if (knownStored >= 0 && knownStored + reserved() <= maxCacheBytes) return knownStored + reserved();
         long stored = 0;
         if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return reserved();
+        long started = System.nanoTime();
+        pinned.entrySet().removeIf(e -> e.getValue() - started <= 0); // expired pins go here, not only when looked up
         List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
             for (Path file : stream) {
                 if (!OWN.matcher(file.getFileName().toString()).matches() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
                 files.add(file);
-                stored += size(file);
+                stored += charge(size(file));
             }
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Could not tidy the cache: {}", e.toString());
+            knownStored = -1;
             return stored + reserved();
         }
+        scans++;
         files.sort(Comparator.comparing(FileCache::lastUsed));
         beforeEvicting.run();
         long now = System.nanoTime();
@@ -418,7 +438,7 @@ public final class FileCache {
             String name = file.getFileName().toString();
             String hash = name.substring(0, name.indexOf('.'));
             if (file.equals(keep)) continue;
-            long size = size(file);
+            long size = charge(size(file));
             synchronized (this) { // a play can't take hold of it between the check and the delete
                 // the need worked out again here, under clearPartials' lock: a disconnect since frees its downloads' room
                 if (stored + reserved() <= maxCacheBytes) break;
@@ -433,13 +453,26 @@ public final class FileCache {
                 stored -= size;
             }
         }
+        knownStored = stored;
         return stored + reserved();
+    }
+
+    /** What a file of {@code size} bytes counts for against the quota. */
+    private long charge(long size) {
+        return Math.max(size, minCharge);
+    }
+
+    /** Looks through the folder so far, and pins kept. For tests. */
+    int scans;
+
+    int pinnedCount() {
+        return pinned.size();
     }
 
     /** Room held for downloads in progress, at their offered sizes. */
     private synchronized long reserved() {
         long total = 0;
-        for (Download d : downloads.values()) total += d.size;
+        for (Download d : downloads.values()) total += charge(d.size);
         return total;
     }
 
