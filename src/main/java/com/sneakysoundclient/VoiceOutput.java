@@ -25,6 +25,14 @@ public interface VoiceOutput {
         return null;
     }
 
+    /**
+     * How loud the player hears what's on {@code slider} over voice chat: their volume for it times their overall one,
+     * 0 while voice chat is off or not connected. Any thread.
+     */
+    default float volume(String slider) {
+        return 0f;
+    }
+
     /** The fixed channel id of playback slot {@code slot}. */
     static UUID slotId(int slot) {
         return UUID.nameUUIDFromBytes(("sneakysoundclient:playback-slot:" + slot).getBytes(StandardCharsets.UTF_8));

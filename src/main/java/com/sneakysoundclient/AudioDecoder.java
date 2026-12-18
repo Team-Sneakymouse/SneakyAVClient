@@ -36,12 +36,29 @@ public final class AudioDecoder {
     static final int MAX_CHANNELS = 8;
     private static final int READ = 4096;
 
+    /** Takes the 48 kHz samples as they're decoded; either method may throw to end the decode. */
+    interface Sink extends Resampler.Out {
+        /** Called for every page or read, sound or not: the place to stop if nobody wants it any more. */
+        void check();
+    }
+
     static Pcm decode(Path file) throws IOException {
         return decode(file, MAX_SECONDS, () -> false);
     }
 
     static Pcm decode(Path file, int maxSeconds, BooleanSupplier cancelled) throws IOException {
         Pcm.Builder out = new Pcm.Builder(cancelled);
+        try {
+            decode(file, maxSeconds, out);
+            if (out.length() == 0) throw new IOException("no audio in it");
+            return out.finish();
+        } finally {
+            out.abandon(); // does nothing once finished
+        }
+    }
+
+    /** Decodes into {@code out} from the start, with the same limits and checks whatever takes it. */
+    static void decode(Path file, int maxSeconds, Sink out) throws IOException {
         try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
             // by what the bytes are, not the name they were stored under: an OFFER's extension is the server's word
             in.mark(12);
@@ -50,10 +67,6 @@ public final class AudioDecoder {
             if (magic.length == 12 && ascii(magic, 0, "OggS")) decodeOgg(in, maxSeconds, out);
             else if (magic.length == 12 && ascii(magic, 0, "RIFF") && ascii(magic, 8, "WAVE")) decodeWav(in, Files.size(file), maxSeconds, out);
             else throw new IOException("not an Ogg or WAV file");
-            if (out.length() == 0) throw new IOException("no audio in it");
-            return out.finish();
-        } finally {
-            out.abandon(); // does nothing once finished
         }
     }
 
@@ -65,12 +78,12 @@ public final class AudioDecoder {
     /** Mono samples at the file's rate, in blocks: resampled to 48 kHz on the way into {@code out}. */
     private static final class Mono {
         private final Resampler resampler;
-        private final Pcm.Builder out;
+        private final Sink out;
         private final long maxFrames;
         private final int maxSeconds;
         private long frames;
 
-        Mono(int rate, int maxSeconds, Pcm.Builder out) {
+        Mono(int rate, int maxSeconds, Sink out) {
             this.resampler = rate == RATE ? null : new Resampler(rate, RATE);
             this.out = out;
             this.maxFrames = (long) maxSeconds * rate;
@@ -96,7 +109,7 @@ public final class AudioDecoder {
      * Ogg Vorbis through JOrbis, the same pure-Java decoder the server uses. Not stb_vorbis: Minecraft's LWJGL allocates
      * its output on a different heap than LibCStdlib.free releases, which corrupted the native heap and crashed the game.
      */
-    private static void decodeOgg(InputStream in, int maxSeconds, Pcm.Builder pcmOut) throws IOException {
+    private static void decodeOgg(InputStream in, int maxSeconds, Sink pcmOut) throws IOException {
         SyncState sync = new SyncState();
         sync.init();
         StreamState stream = new StreamState();
@@ -519,7 +532,7 @@ public final class AudioDecoder {
      * recognise (a MIDI file is synthesized whole) before any limit or cancel could apply. RIFF/WAVE with a PCM fmt
      * chunk (8, 16 or 24 bit) and a data chunk, no longer than the file; anything else is refused.
      */
-    private static void decodeWav(InputStream in, long fileBytes, int maxSeconds, Pcm.Builder out) throws IOException {
+    private static void decodeWav(InputStream in, long fileBytes, int maxSeconds, Sink out) throws IOException {
         byte[] head = readFully(in, 12);
         if (!ascii(head, 0, "RIFF") || !ascii(head, 8, "WAVE")) throw new IOException("not a WAV file");
         long at = 12;
@@ -575,7 +588,7 @@ public final class AudioDecoder {
         }
     }
 
-    private static void readWavData(InputStream in, long bytes, int channels, int rate, int bits, int maxSeconds, Pcm.Builder out) throws IOException {
+    private static void readWavData(InputStream in, long bytes, int channels, int rate, int bits, int maxSeconds, Sink out) throws IOException {
         Mono mono = new Mono(rate, maxSeconds, out);
         int sampleBytes = bits / 8;
         int frameBytes = channels * sampleBytes;

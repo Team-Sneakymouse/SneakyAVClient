@@ -1,0 +1,135 @@
+package com.sneakysoundclient;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static com.sneakysoundclient.VoiceTesting.play;
+import static com.sneakysoundclient.VoiceTesting.ramp;
+import static com.sneakysoundclient.VoiceTesting.sample;
+import static com.sneakysoundclient.VoiceTesting.source;
+import static com.sneakysoundclient.VoiceTesting.until;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@Timeout(30)
+class ClipStreamTest {
+
+    @TempDir Path dir;
+
+    /** Reads {@code n} samples from {@code index} on as the engine would, and checks each against the timeline. */
+    private void check(ClipStream stream, VoiceOps.Play play, int fileSamples, long index, int n) throws Exception {
+        short[] block = new short[1000];
+        for (long at = index; at < index + n; at += block.length) {
+            long here = at;
+            until("samples at " + at, () -> stream.ready(here, block.length));
+            assertEquals(block.length, stream.read(at, block, block.length));
+            for (int i = 0; i < block.length; i++) {
+                int position = play.position(at + i);
+                assertEquals(position < fileSamples ? sample(position) : 0, block[i], "at " + (at + i));
+            }
+            stream.advance(at + block.length);
+        }
+    }
+
+    @Test
+    void streamsFromTheMiddleAndRoundItsLoopPaddingTheEnd() throws Exception {
+        int file = 700_000;
+        // longer than is kept, so each time round decodes again; the last 500 samples are filling
+        VoiceOps.Play play = play(1, file + 500, 100);
+        try (ClipStream stream = new ClipStream(play, source(ramp(dir, file)), 650_000).begin()) {
+            check(stream, play, file, 650_000, 1_500_000);
+        }
+    }
+
+    @Test
+    void aShortLoopAfterALongStartIsDecodedOnceAndKept() throws Exception {
+        int file = 600_000;
+        VoiceOps.Play play = play(1, file, file - 960);
+        java.util.concurrent.atomic.AtomicInteger opened = new java.util.concurrent.atomic.AtomicInteger();
+        Path ramp = ramp(dir, file);
+        try (ClipStream stream = new ClipStream(play, source(ramp), 590_000).begin()) {
+            check(stream, play, file, 590_000, 20_000);
+            Files.delete(ramp); // it isn't read again
+            check(stream, play, file, 610_000, 1_000_000);
+        }
+    }
+
+    @Test
+    void catchesUpWithAnEngineThatMovedOn() throws Exception {
+        VoiceOps.Play play = play(1, 900_000, -1);
+        try (ClipStream stream = new ClipStream(play, source(ramp(dir, 900_000)), 0).begin()) {
+            until("full", () -> stream.ready(0, ClipStream.RING));
+            stream.advance(800_000);
+            check(stream, play, 900_000, 800_000, 100_000);
+            until("over", () -> stream.endsBy(900_000));
+            assertNull(stream.failure());
+        }
+    }
+
+    @Test
+    void silenceBeforeTheTimelineStarts() throws Exception {
+        VoiceOps.Play play = play(1, 5000, -1);
+        try (ClipStream stream = new ClipStream(play, source(ramp(dir, 5000)), -300).begin()) {
+            until("decoded", () -> stream.ready(0, 5000));
+            short[] out = new short[400];
+            assertEquals(400, stream.read(-300, out, 400));
+            assertEquals(0, out[299]);
+            assertEquals(sample(0), out[300]);
+        }
+    }
+
+    @Test
+    void anotherPitchIsWhatTheServersMethodGives() throws Exception {
+        // as Pitch.apply on the server: the whole clip read at the rate, then cut to whole frames
+        int file = 96_000;
+        int length = 64_320;
+        int rate = (int) Math.floor(48_000.0 * file / length);
+        Pcm whole = AudioDecoder.decode(ramp(dir, file));
+        java.util.List<Short> expected = new java.util.ArrayList<>();
+        Resampler resampler = new Resampler(rate, 48_000);
+        float[] all = new float[file];
+        for (int i = 0; i < file; i++) all[i] = whole.get(i);
+        whole.free();
+        Resampler.Out out = s -> expected.add((short) Math.max(-32768, Math.min(32767, Math.round(s))));
+        resampler.push(all, file, out);
+        resampler.finish(out);
+        VoiceOps.Play play = new VoiceOps.Play(1, VoiceTesting.HASH, 0, 0, length, -1, rate, 1f, "music", 1f, VoiceOps.Place.FLAT);
+        try (ClipStream stream = new ClipStream(play, source(ramp(dir, file)), 0).begin()) {
+            until("decoded", () -> stream.endsBy(length));
+            short[] got = new short[length];
+            assertEquals(length, stream.read(0, got, length));
+            for (int i = 0; i < length; i++) assertEquals(i < expected.size() ? expected.get(i) : 0, got[i], "at " + i);
+        }
+    }
+
+    @Test
+    void aFileThatIsntThereOrIsntAudioSaysSo() throws Exception {
+        ClipStream none = new ClipStream(play(1, 5000, -1), source(null), 0);
+        none.run();
+        assertTrue(none.failure() instanceof ClipStream.NoFile);
+        ClipStream text = new ClipStream(play(1, 5000, 0), source(Files.writeString(dir.resolve("a.ogg"), "not audio at all")), 0);
+        text.run();
+        assertNotNull(text.failure());
+        assertFalse(text.failure() instanceof ClipStream.NoFile);
+    }
+
+    @Test
+    void closingEndsTheThreadWhereverItIs() throws Exception {
+        Path file = ramp(dir, 900_000);
+        ClipStream stream = new ClipStream(play(1, 900_000, 0), source(file), 0);
+        Thread thread = new Thread(stream::run);
+        thread.start();
+        until("waiting for room", () -> stream.ready(0, ClipStream.RING));
+        stream.close();
+        thread.join(5000);
+        assertFalse(thread.isAlive());
+        assertNull(stream.failure());
+    }
+}

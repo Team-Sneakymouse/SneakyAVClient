@@ -73,6 +73,13 @@ public final class SvcPlugin implements VoicechatPlugin {
                 if (!connected) return "voice chat is not connected";
                 return null;
             }
+
+            @Override
+            public float volume(String slider) {
+                if (notReady() != null) return 0f;
+                double overall = api.getClientConfig().getDouble("voice_chat_volume", 1.0);
+                return (float) (overall * api.getVolumeConfig().getCategoryVolume(slider));
+            }
         });
     }
 }

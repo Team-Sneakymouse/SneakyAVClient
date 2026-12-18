@@ -45,7 +45,7 @@ final class Pcm {
     }
 
     /** Collects samples as a decoder makes them; stops if {@code cancelled} says so or the budget is used up. */
-    static final class Builder implements Resampler.Out {
+    static final class Builder implements AudioDecoder.Sink {
         private final List<short[]> blocks = new ArrayList<>();
         private final BooleanSupplier cancelled;
         private short[] block;
@@ -58,8 +58,9 @@ final class Pcm {
             this.cancelled = cancelled;
         }
 
-        /** Stops the decode if nobody wants it any more: called for every page or read, sound or not. */
-        void check() {
+        /** Stops the decode if nobody wants it any more. */
+        @Override
+        public void check() {
             if (cancelled.getAsBoolean()) throw new CancellationException();
         }
 

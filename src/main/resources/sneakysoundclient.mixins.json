@@ -1,0 +1,10 @@
+{
+	"required": false,
+	"package": "com.sneakysoundclient.mixin",
+	"plugin": "com.sneakysoundclient.mixin.HooksPlugin",
+	"compatibilityLevel": "JAVA_21",
+	"client": ["SoundLibraryMixin"],
+	"injectors": {
+		"defaultRequire": 0
+	}
+}
