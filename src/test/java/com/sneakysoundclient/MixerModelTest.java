@@ -239,13 +239,17 @@ class MixerModelTest {
     }
 
     @Test
-    void theCharactersNameIsCutBeforeTheAccounts() {
+    void theCharactersNameGetsMostOfTheRoomAndEitherGetsWhatTheOtherLeaves() {
         java.util.function.ToIntFunction<String> width = String::length;
-        assertArrayEquals(new String[] {"Aldric the Bold", "(steve)"}, MixerModel.names("Aldric the Bold", "steve", 30, 1, width));
-        assertArrayEquals(new String[] {"Aldric ...", "(steve)"}, MixerModel.names("Aldric the Bold", "steve", 18, 1, width));
-        assertArrayEquals(new String[] {"Ald...", "(a_ve...)"}, MixerModel.names("Aldric the Bold", "a_very_long_name", 16, 1, width));
-        // no room for even a letter of it between parentheses: the account is left out
-        assertArrayEquals(new String[] {"Aldric...", ""}, MixerModel.names("Aldric the Bold", "a_very_long_name", 9, 1, width));
+        String title = "Aldric the Bold of the North", account = "a_very_long_name";
+        assertArrayEquals(new String[] {title, "(" + account + ")"}, MixerModel.names(title, account, 60, 1, width));
+        // both long: a third for the account
+        assertArrayEquals(new String[] {"Aldric the Bold o...", "(a_ver...)"}, MixerModel.names(title, account, 31, 1, width));
+        // a short account leaves its room to the character's name, and the other way round
+        assertArrayEquals(new String[] {"Aldric the Bol...", "(bo)"}, MixerModel.names(title, "bo", 22, 1, width));
+        assertArrayEquals(new String[] {"Bo", "(a_very...)"}, MixerModel.names("Bo", account, 14, 1, width));
+        // under 3 letters of the account would remain: it is left out
+        assertArrayEquals(new String[] {"Aldric the Bold ...", ""}, MixerModel.names(title, account, 19, 1, width));
         assertArrayEquals(new String[] {"steve", ""}, MixerModel.names("steve", "", 18, 1, width));
     }
 

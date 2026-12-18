@@ -165,20 +165,21 @@ public final class MixerModel {
 
     /**
      * A player's row in {@code room} pixels: the character's name, then the account's in parentheses, if it is another.
-     * The character's name is cut short first; the account's only when even a few letters of the other don't fit.
+     * When they don't both fit, the character's name gets two thirds of the room or more: the account's is cut to what
+     * is left, and left out when fewer than 3 letters of it would be. What either doesn't need, the other gets.
      * Returns the two as they are to be drawn, the second empty without an account to add.
      */
     static String[] names(String title, String account, int room, int gap, ToIntFunction<String> width) {
         if (account.isEmpty()) return new String[] {cut(title, room, width), ""};
         String added = "(" + account + ")";
-        int least = Math.min(width.applyAsInt(title), width.applyAsInt("abc..."));
-        if (width.applyAsInt(added) + gap + least > room) {
-            // cut inside the parentheses; with no room for that, the account is left out
-            String shortened = cut(account, Math.max(0, room - gap - least - width.applyAsInt("()")), width);
-            if (shortened.isEmpty()) return new String[] {cut(title, room, width), ""};
+        int shared = room - gap;
+        int forAccount = Math.max(shared - width.applyAsInt(title), shared / 3);
+        if (width.applyAsInt(added) > forAccount) {
+            String shortened = cut(account, forAccount - width.applyAsInt("()"), width);
+            if (shortened.codePointCount(0, shortened.length()) - "...".length() < 3) return new String[] {cut(title, room, width), ""};
             added = "(" + shortened + ")";
         }
-        return new String[] {cut(title, room - gap - width.applyAsInt(added), width), added};
+        return new String[] {cut(title, shared - width.applyAsInt(added), width), added};
     }
 
     /** As much of {@code text} as fits in {@code room}, ending in "..." when that isn't all of it. */

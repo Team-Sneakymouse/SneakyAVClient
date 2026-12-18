@@ -248,7 +248,7 @@ final class AudioScreen extends Screen {
             addRenderableWidget(own);
             return;
         }
-        int panel = Math.min(width - 20, 340);
+        int panel = Math.min(width - 20, MixerView.WIDEST);
         int toggle = 86;
         search = new EditBox(font, (width - panel) / 2, 30, panel - toggle - 4, 18, Component.literal("Search"));
         Button heard = Button.builder(Component.literal(heardLabel()), b -> {

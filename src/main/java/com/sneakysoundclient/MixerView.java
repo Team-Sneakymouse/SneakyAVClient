@@ -39,6 +39,8 @@ final class MixerView {
     private static final int LEVEL = 0xFF4FC3F7, LEVEL_TRACK = 0xFF0C1418;
     private static final int WHITE = 0xFFFFFFFF, DIM = 0xFFA0A0A0, TALKING = 0xFF55FF55;
     static final int PANEL = 0xB0101010;
+    /** How wide the list and its search row get; what is over the controls goes to the names. */
+    static final int WIDEST = 400;
     private static final int HEADER = 0xC0303844, HOVER = 0x30FFFFFF;
     private static final int TRACK = 0xFF202020, FILL = 0xFF3C8F4A, BOOST = 0xFFB8862B, MUTED = 0xFF8F3C3C;
     private static final int BUTTON = 0xFF505050;
@@ -74,7 +76,7 @@ final class MixerView {
     MixerView(VoiceChat voice, boolean players, int width, int top, int bottom) {
         this.voice = voice;
         this.players = players;
-        int panel = Math.min(width - 20, 340);
+        int panel = Math.min(width - 20, WIDEST);
         this.left = (width - panel) / 2;
         this.right = left + panel;
         this.top = top;
@@ -170,7 +172,7 @@ final class MixerView {
                 boolean hovered = mouseX >= left && mouseX < right && mouseY >= Math.max(y, top) && mouseY < Math.min(y + ROW, bottom);
                 switch (row) {
                     case Header header -> header(graphics, header, y, hovered);
-                    case Entry entry -> entry(graphics, entry, y, hovered);
+                    case Entry entry -> entry(graphics, entry, y, hovered, mouseX, mouseY);
                     case Note note -> graphics.text(font, note.text(), left + 14, y + 6, DIM);
                 }
             }
@@ -211,7 +213,7 @@ final class MixerView {
         graphics.centeredText(font, volume <= 0 ? "Unmute" : "Mute", x + MUTE / 2, muteY + 3, WHITE);
     }
 
-    private void entry(GuiGraphicsExtractor graphics, Entry entry, int y, boolean hovered) {
+    private void entry(GuiGraphicsExtractor graphics, Entry entry, int y, boolean hovered, int mouseX, int mouseY) {
         if (hovered) graphics.fill(left, y, right, y + ROW, HOVER);
         // A slider in a group sits under the group's own
         int textX = left + (entry.mix() != null ? 14 : 6);
@@ -229,6 +231,12 @@ final class MixerView {
             String[] names = MixerModel.names(now.title(), now.subtitle(), room, 4, font::width);
             graphics.text(font, names[0], textX, y + 6, talking ? TALKING : WHITE);
             graphics.text(font, names[1], textX + font.width(names[0]) + 4, y + 6, DIM);
+            if (hovered && mouseX >= textX && mouseX < textX + room) {
+                List<Component> full = new ArrayList<>();
+                full.add(Component.literal(now.title()));
+                if (!now.subtitle().isEmpty()) full.add(Component.literal("(" + now.subtitle() + ")"));
+                graphics.setComponentTooltipForNextFrame(font, full, mouseX, mouseY);
+            }
         } else {
             String title = font.plainSubstrByWidth(entry.title(), room);
             graphics.text(font, title, textX, y + 6, WHITE);

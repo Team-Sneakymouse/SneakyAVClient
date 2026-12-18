@@ -80,7 +80,7 @@ chat's (debug overlay, setup reset), as does V until its first-time setup is don
 - **Audio**: speaker and microphone, microphone and all sound on or off, voice chat's settings and menu (groups,
   recording), and the game's key binds.
 - **Players**: every other player with their head and a volume slider, as "Character name (AccountName)", searchable by
-  either. Those in voice range (the server's voice distance, or your voice chat group) come first. A talking player's
+  either. A long name gets most of the row and the account's is cut short; hover over the name to see both in full. Those in voice range (the server's voice distance, or your voice chat group) come first. A talking player's
   name is green.
 - **Server sounds**: the volume sliders server plugins registered, plus "Everything else", in groups.
 - **Songs**: whether the server has the plugin and what plays its sounds, downloads in progress, deleting saved songs
