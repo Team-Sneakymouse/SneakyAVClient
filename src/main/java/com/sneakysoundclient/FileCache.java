@@ -46,6 +46,7 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class FileCache {
 
+    /** The protocol's largest file, 256 MiB (the server's MAX_OFFER_BYTES): a bigger OFFER is ignored. */
     static final long MAX_FILE_BYTES = 256L << 20;
     /** The protocol's largest CHUNK data, 512 KiB (the server never makes a bigger one): a bigger chunk is dropped. */
     static final int MAX_CHUNK_BYTES = 512 << 10;
@@ -397,29 +398,30 @@ public final class FileCache {
      * which pinned files can keep over the quota: then nothing more is downloaded until they can go.
      */
     private long evict(Path keep) {
-        long total = 0;
-        for (Download d : downloads.values()) total += d.size;
-        if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return total;
+        long stored = 0;
+        if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return reserved();
         List<Path> files = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
             for (Path file : stream) {
                 if (!OWN.matcher(file.getFileName().toString()).matches() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
                 files.add(file);
-                total += size(file);
+                stored += size(file);
             }
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Could not tidy the cache: {}", e.toString());
-            return total;
+            return stored + reserved();
         }
         files.sort(Comparator.comparing(FileCache::lastUsed));
+        beforeEvicting.run();
         long now = System.nanoTime();
         for (Path file : files) {
-            if (total <= maxCacheBytes) break;
             String name = file.getFileName().toString();
             String hash = name.substring(0, name.indexOf('.'));
             if (file.equals(keep)) continue;
             long size = size(file);
             synchronized (this) { // a play can't take hold of it between the check and the delete
+                // the need worked out again here, under clearPartials' lock: a disconnect since frees its downloads' room
+                if (stored + reserved() <= maxCacheBytes) break;
                 if (isPinned(hash, now) || held.containsKey(hash)) continue;
                 try {
                     Files.deleteIfExists(file);
@@ -428,11 +430,21 @@ public final class FileCache {
                     continue;
                 }
                 verified.values().removeIf(s -> s.path.equals(file));
+                stored -= size;
             }
-            total -= size;
         }
+        return stored + reserved();
+    }
+
+    /** Room held for downloads in progress, at their offered sizes. */
+    private synchronized long reserved() {
+        long total = 0;
+        for (Download d : downloads.values()) total += d.size;
         return total;
     }
+
+    /** Runs after eviction has looked through the folder, before it deletes anything. For tests. */
+    Runnable beforeEvicting = () -> { };
 
     private static long size(Path file) {
         try {
@@ -458,7 +470,10 @@ public final class FileCache {
         }
     }
 
-    /** Half-written downloads left by a crash: ours only. */
+    /**
+     * Half-written downloads left by a crash: ours only. The folder swapped for a link after the check is the local
+     * race the class comment accepts: whoever can do that already runs as the player.
+     */
     private void removeTemps() {
         if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {

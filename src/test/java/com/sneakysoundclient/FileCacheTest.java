@@ -398,4 +398,19 @@ class FileCacheTest {
         assertEquals(null, cache.file(hashes[1]), "the one idle longest was dropped");
         for (int i : new int[] {0, 2, 3, FileCache.MAX_DOWNLOADS}) assertArrayEquals(files[i], Files.readAllBytes(cache.file(hashes[i])), "download " + i);
     }
+
+    @Test
+    void aDisconnectWhileEvictingFreesTheRoomSoNothingGoes(@TempDir Path dir) throws Exception {
+        byte[] other = Arrays.copyOf(FILE, FILE.length);
+        other[0]++;
+        Path kept = dir.resolve(sha256(other) + ".ogg");
+        Files.createDirectories(dir);
+        Files.write(kept, other); // in the cache, not pinned
+        FileCache cache = cache(dir, 5000);
+        // a new download needs room: eviction looks, and then the player disconnects
+        cache.beforeEvicting = cache::clearPartials;
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertTrue(Files.exists(kept), "the download that needed the room is gone: nothing evicted for it");
+    }
 }
