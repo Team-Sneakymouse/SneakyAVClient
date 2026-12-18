@@ -528,6 +528,39 @@ class FileCacheTest {
     }
 
     @Test
+    void aDisconnectThenCloseLeavesNoPartialEvenWithTheThreadStuck(@TempDir Path dir) throws Exception {
+        byte[] other = FILE.clone();
+        other[0] = 1;
+        String otherHash = sha256(other);
+        java.util.concurrent.CountDownLatch stuck = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        FileCache cache = open(new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) -> {
+            replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection);
+            if (hash.equals(otherHash)) {
+                stuck.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, FileCache.DEFAULT_MAX_CACHE_BYTES, FileCache.IDLE_NANOS));
+        try {
+            ask(cache, FILE, HASH, CONNECTION);
+            cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+            cache.awaitIdle();
+            assertTrue(Files.exists(dir.resolve(HASH + ".part")));
+            cache.offer(otherHash, other.length, "ogg", CONNECTION);
+            assertTrue(stuck.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            cache.clearPartials(); // the disconnect
+            cache.close(); // and the game closing right after
+            assertFalse(Files.exists(dir.resolve(HASH + ".part")), "the half-written file is gone");
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
     void nothingIsDeletedThroughACacheFolderThatBecameALink(@TempDir Path dir) throws Exception {
         Path folder = dir.resolve("cache");
         FileCache cache = cache(folder);

@@ -290,8 +290,12 @@ public final class FileCache {
             try {
                 write(download, index, count, data);
             } catch (IOException e) {
-                // a stream closed under it by close() or a disconnect isn't worth a word
-                if (downloads.get(download.hash) == download) SneakySoundClient.LOGGER.warn("Could not write {}: {}", download.hash, e.toString());
+                // a stream closed under it by close() or a disconnect isn't worth a word; anything else is
+                boolean gone;
+                synchronized (download) {
+                    gone = download.gone;
+                }
+                if (!gone) SneakySoundClient.LOGGER.warn("Could not write {}: {}", download.hash, e.toString());
                 discard(download);
             } finally {
                 queuedBytes.addAndGet(-charge);
@@ -400,7 +404,8 @@ public final class FileCache {
             gone = new ArrayList<>(downloads.values());
             downloads.clear();
         }
-        onIo(() -> gone.forEach(this::discard));
+        // here, as close() does: nothing is left queued that a close right after could cancel
+        gone.forEach(d -> closeQuietly(d, true));
     }
 
     /**
