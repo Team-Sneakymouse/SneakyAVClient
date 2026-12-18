@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PlaybackTest {
 
     private static final long SECOND = 1_000_000_000L;
-    /** STARTED and FAILED sent, as "STARTED 7" or "FAILED 7 reason". */
+    /** STARTED, FAILED and VOCAL sent, as "STARTED 7", "FAILED 7 reason" or "VOCAL 7 trackSample". */
     private final List<String> sent = new CopyOnWriteArrayList<>();
 
     @TempDir Path dir;
@@ -47,7 +47,9 @@ class PlaybackTest {
             try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
                 int type = in.readUnsignedByte();
                 long playId = in.readLong();
-                sent.add(type == SneakySoundClient.STARTED ? "STARTED " + playId : "FAILED " + playId + " " + in.readUTF());
+                sent.add(type == SneakySoundClient.STARTED ? "STARTED " + playId
+                        : type == SneakySoundClient.VOCAL ? "VOCAL " + playId + " " + in.readLong()
+                        : "FAILED " + playId + " " + in.readUTF());
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -130,7 +132,8 @@ class PlaybackTest {
     void aKaraokeTrackSaysStartedOnceAudibleAndForwardsTheMicOnlyThen() throws Exception {
         String hash = cached(null);
         Playback.start(9L, hash, System.nanoTime() + SECOND / 5, 0L, 1f, true, "connection", System.nanoTime());
-        assertTrue(until(() -> Playback.karaoke() != null, 2 * SECOND));
+        assertTrue(until(() -> sent.contains("STARTED 9"), 2 * SECOND));
+        assertNotNull(Playback.karaoke(), "STARTED goes once a frame has: audible");
         assertEquals(List.of("STARTED 9"), sent);
         assertTrue(until(() -> Playback.active() == 0, 2 * SECOND), "half a second of track");
         assertNull(Playback.karaoke(), "after the track: not forwarded");
@@ -392,6 +395,74 @@ class PlaybackTest {
             Playback.beforeDecode = () -> { };
             release.countDown();
         }
+    }
+
+    /** Track samples of the VOCALs sent. */
+    private List<Long> vocals() {
+        return sent.stream().filter(s -> s.startsWith("VOCAL ")).map(s -> Long.parseLong(s.substring(s.lastIndexOf(' ') + 1))).toList();
+    }
+
+    @Test
+    void theSingersLastNotesAreForwardedForTheOutputLatencyAfterTheTrackAndNoLonger() throws Exception {
+        String hash = cached(null); // 24 000 samples
+        long start = System.nanoTime() + SECOND / 5;
+        Playback.start(9L, hash, start, 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> Playback.karaoke() != null, 2 * SECOND));
+        long tailEnd = start + SECOND / 2 + Config.karaokeLatencyMs * 1_000_000L + 2 * Playback.FRAME_NANOS;
+        long lastSeen = 0;
+        while (System.nanoTime() - tailEnd < 150_000_000L) {
+            long now = System.nanoTime();
+            if (Playback.karaoke() != null) {
+                lastSeen = now;
+                Karaoke.onMicFrame(new short[Playback.FRAME]);
+            }
+            Thread.sleep(2);
+        }
+        assertTrue(until(() -> Playback.active() == 0, SECOND));
+        long slack = 5_000_000L; // the start as placed by the clock
+        assertTrue(lastSeen >= tailEnd - 30_000_000L, "forwarded until " + (lastSeen - tailEnd) / 1_000_000 + " ms from the tail's end");
+        assertTrue(lastSeen <= tailEnd + slack, "not after: " + (lastSeen - tailEnd) / 1_000_000 + " ms");
+        Thread.sleep(50); // the client thread
+        long latest = vocals().stream().mapToLong(Long::longValue).max().orElse(0);
+        assertTrue(latest >= 24_000 - Playback.FRAME, "notes sung to the last frame got through: " + latest);
+        assertTrue(latest <= 24_000 + Playback.FRAME + 48 * 5, "none timed after the tail: " + latest);
+    }
+
+    @Test
+    void stopOrVoiceChatGoingEndsTheTailAtOnce() throws Exception {
+        String hash = cached(null);
+        long start = System.nanoTime();
+        Playback.start(9L, hash, start, 0L, 1f, true, "connection", start);
+        // past the last frame's own window (it went about 60 ms before the end), inside the tail (200 ms past it)
+        long inTail = start + SECOND / 2 + 120_000_000L;
+        assertTrue(until(() -> System.nanoTime() - inTail >= 0, 2 * SECOND));
+        assertNotNull(Playback.karaoke(), "in the tail");
+        Playback.stop(9L);
+        assertNull(Playback.karaoke(), "a STOP ends it");
+        assertTrue(until(() -> Playback.active() == 0, SECOND));
+
+        java.util.concurrent.atomic.AtomicBoolean off = new java.util.concurrent.atomic.AtomicBoolean();
+        VoiceOutput.set(new VoiceOutput() {
+            @Override
+            public java.util.function.Consumer<short[]> channel(int slot) {
+                return frame -> { };
+            }
+
+            @Override
+            public String notReady() {
+                return off.get() ? "voice chat is turned off" : null;
+            }
+        });
+        sent.clear();
+        long again = System.nanoTime();
+        Playback.start(10L, hash, again, 0L, 1f, true, "connection", again);
+        long inTail2 = again + SECOND / 2 + 120_000_000L;
+        assertTrue(until(() -> System.nanoTime() - inTail2 >= 0, 2 * SECOND));
+        assertNotNull(Playback.karaoke(), "in the tail");
+        off.set(true);
+        assertTrue(until(() -> Playback.karaoke() == null, 40_000_000L), "voice chat going ends it within a frame or so");
+        assertTrue(until(() -> Playback.active() == 0, SECOND));
+        assertEquals(List.of("STARTED 10"), sent, "the track had ended: nothing to say");
     }
 
     @Test

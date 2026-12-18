@@ -48,6 +48,7 @@ public final class Playback implements Runnable {
     static final long HORIZON_NANOS = 30_000_000_000L;
     /** The mic counts for karaoke only while a frame of the track went out this recently. */
     static final long AUDIBLE_NANOS = 100_000_000L;
+    static final long FRAME_NANOS = 20_000_000L;
     /** A start further back than the longest track (and a minute) is turned down, so positions can't overflow. */
     private static final long MAX_PAST_NANOS = (AudioDecoder.MAX_SECONDS + 60L) * 1_000_000_000L;
     static final float MAX_VOLUME = 8f;
@@ -215,6 +216,8 @@ public final class Playback implements Runnable {
     private volatile long localStart;
     /** When the last frame of the track went to voice chat (System.nanoTime()), or 0 before the first. */
     private volatile long lastFrame;
+    /** Until when the mic is still forwarded after the track's last frame (karaoke that ended on its own); 0 if not. */
+    private volatile long tailUntil;
     private volatile Thread thread;
     private volatile ScheduledFuture<?> expiry;
 
@@ -319,7 +322,10 @@ public final class Playback implements Runnable {
 
     boolean audible(long now) {
         long last = lastFrame;
-        return last != 0 && now - last <= AUDIBLE_NANOS && current();
+        if (last == 0 || !current()) return false;
+        if (now - last <= AUDIBLE_NANOS) return true;
+        long tail = tailUntil;
+        return tail != 0 && now - tail <= 0;
     }
 
     /** Sends a VOCAL for this play: it goes only if the track is still audible when its turn comes. */
@@ -504,6 +510,27 @@ public final class Playback implements Runnable {
                 });
             }
             next += FRAME;
+        }
+        if (karaoke && !stopped && next >= pcm.length && lastFrame != 0) tail(output, pcm.length);
+    }
+
+    /**
+     * The singer hears the track's end a little later than its last frame was handed over (voice chat's buffer, the
+     * device) and their mic frame takes one more frame to come: their last notes are still forwarded until then, the
+     * output latency and two frames after the end is due. STOP or a disconnect ends it at once (the play isn't
+     * current), voice chat stopping within a frame.
+     */
+    private void tail(VoiceOutput output, long end) {
+        long until = localTimeOf(end) + Config.karaokeLatencyMs * 1_000_000L + 2 * FRAME_NANOS;
+        tailUntil = until;
+        try {
+            while (!stopped) {
+                long left = until - System.nanoTime();
+                if (left <= 0 || output.notReady() != null) return;
+                LockSupport.parkNanos(Math.min(left, FRAME_NANOS));
+            }
+        } finally {
+            tailUntil = 0;
         }
     }
 
