@@ -34,12 +34,16 @@ class VoiceEngineTest {
         int room = 100;
         boolean closed;
         boolean fails;
+        /** Goes forward this much at a time, as real ones do. */
+        long period = 1;
+        long wobble;
 
         @Override
         public long nanos() {
             if (fails) throw new IllegalStateException("the device is gone");
             assertFalse(closed, "used after it was closed");
-            return around.nanos - 400 * MS; // its own clock
+            long now = around.nanos - 400 * MS; // its own clock
+            return now - now % period + period / 2 + (long) (wobble * Math.sin(now / 240e6));
         }
 
         @Override
@@ -433,6 +437,22 @@ class VoiceEngineTest {
         pass(700);
         assertEquals(List.of("PLAYING 1"), sent());
         assertTrue(speaker.voices.getFirst().closed);
+    }
+
+    @Test
+    void aDeviceClockThatGoesInStepsDoesntSetOffCorrections() throws Exception {
+        speaker.period = 21_333_333;
+        speaker.wobble = 6 * MS;
+        pass(500);
+        prepared(voice(1, 0, 0));
+        long at = around.server() + 250 * MS;
+        send(new VoiceOps.Start(1, at, 0));
+        pass(8000);
+        Fake.Out out = speaker.voices.getFirst();
+        float first = out.blocks.getFirst()[0] * 32768f;
+        for (int i = 0; i < out.blocks.size(); i++) {
+            assertEquals((first - 1 + i * 960) % 20_011 + 1, out.blocks.get(i)[0] * 32768f, 1f, "block " + i + " follows the one before to the sample");
+        }
     }
 
     @Test

@@ -36,6 +36,8 @@ final class VoiceEngine {
     private static final long STEP_NANOS = 5_000_000L;
     private static final long IDLE_NANOS = 50_000_000L;
     static final long CLOSE_MILLIS = 1000;
+    private static final long CLOCK_JUMP_NANOS = 25_000_000L;
+    private static final int CLOCK_SMOOTHING = 200;
     /** Volumes are read again after this many steps. */
     private static final int VOLUME_STEPS = 10;
 
@@ -224,9 +226,10 @@ final class VoiceEngine {
                 broken(e);
             }
         }
-        if (speaker == null || voices.isEmpty() || lost) return;
+        if (speaker == null || lost) return;
         try {
-            play();
+            readClock();
+            if (!voices.isEmpty()) play();
         } catch (Exception | LinkageError e) {
             broken(e);
         }
@@ -353,14 +356,20 @@ final class VoiceEngine {
         entities.keySet().retainAll(now);
     }
 
-    /** The middle one of the last few readings, as each is off by however long reading it took. */
+    /**
+     * The device's clock goes forward a whole buffer at a time (some 20 ms), so a reading is off by up to half of one
+     * either way: the middle one of the last few, smoothed over about a second. Two sound cards drift apart by far less
+     * than that follows. Anything bigger is a device that stood still, and counts at once.
+     */
     private void readClock() {
         long before = around.nanoTime();
         long device = speaker.nanos();
         clock[clocks++ % clock.length] = device - (before + (around.nanoTime() - before) / 2);
         long[] sorted = Arrays.copyOf(clock, Math.min(clocks, clock.length));
         Arrays.sort(sorted);
-        deviceOffset = sorted[sorted.length / 2];
+        long middle = sorted[sorted.length / 2];
+        long off = middle - deviceOffset;
+        deviceOffset = clocks <= clock.length || Math.abs(off) > CLOCK_JUMP_NANOS ? middle : deviceOffset + off / CLOCK_SMOOTHING;
     }
 
     private long now() {
@@ -381,7 +390,6 @@ final class VoiceEngine {
 
     private void play() {
         if (around.serverOffset() == null) return; // no PONG yet
-        readClock();
         if (steps++ % VOLUME_STEPS == 0) volumes.clear();
         float[] listener = around.listener();
         if (listener != null) speaker.listener(listener);
