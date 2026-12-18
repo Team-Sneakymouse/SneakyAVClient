@@ -119,7 +119,6 @@ final class MixerVolumes {
             case Entry entry when entry.player() != null -> GroupVolumes.valid(VoiceChat.get().playerVolume(entry.player()));
             case Entry entry when entry.mix() != null -> volumes().share(entry.sound());
             case Entry entry -> GroupVolumes.valid(VoiceChat.get().categoryVolume(entry.sound()));
-            default -> 1;
         };
     }
 
@@ -148,8 +147,6 @@ final class MixerVolumes {
                 voice.categoryVolume(entry.sound(), volumes().volume(entry.mix(), entry.sound()));
             }
             case Entry entry -> voice.categoryVolume(entry.sound(), volume);
-            default -> {
-            }
         }
     }
 
@@ -180,7 +177,6 @@ final class MixerVolumes {
             case Header header -> "group:" + header.mix();
             case Entry entry when entry.player() != null -> "player:" + entry.player();
             case Entry entry -> "slider:" + entry.sound();
-            default -> "";
         };
     }
 

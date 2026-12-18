@@ -33,20 +33,19 @@ public final class MixerModel {
      * of its own, which its sliders are a share of (see {@link GroupVolumes}).
      */
     public enum Group {
-        MUSIC("music", "Background music", "", Set.of()),
-        VEHICLES("vehicle", "Vehicles", "This server has no vehicle sliders yet", Set.of()),
-        PALADINS("paladin", "Paladins", "", Set.of()),
-        ENVIRONMENT("env", "Environment", "This server has no environment sliders yet", Set.of("birds")),
-        PLAYERS("player", "Boom boxes and jukeboxes", "", Set.of("boom_boxes", "jukeboxes")),
-        OTHER(null, "Other sounds", "", Set.of());
+        MUSIC("music", "Background music", Set.of()),
+        VEHICLES("vehicle", "Vehicles", Set.of()),
+        PALADINS("paladin", "Paladins", Set.of()),
+        ENVIRONMENT("env", "Environment", Set.of("birds")),
+        PLAYERS("player", "Boom boxes and jukeboxes", Set.of("boom_boxes", "jukeboxes")),
+        OTHER(null, "Other sounds", Set.of());
 
-        private final String prefix, title, none;
+        private final String prefix, title;
         private final Set<String> ids;
 
-        Group(String prefix, String title, String none, Set<String> ids) {
+        Group(String prefix, String title, Set<String> ids) {
             this.prefix = prefix;
             this.title = title;
-            this.none = none;
             this.ids = ids;
         }
 
@@ -60,7 +59,7 @@ public final class MixerModel {
         }
     }
 
-    public sealed interface Row permits Header, Entry, Note {
+    public sealed interface Row permits Header, Entry {
     }
 
     /** {@code mix} is the group whose volume this header's slider sets, or null for a header with no slider. */
@@ -73,10 +72,6 @@ public final class MixerModel {
      * what is shown: it alone goes to voice chat's files.
      */
     public record Entry(UUID player, String sound, String title, String subtitle, String mix, String account) implements Row {
-    }
-
-    /** A line of text where a group has nothing to list. */
-    public record Note(String text) implements Row {
     }
 
     private MixerModel() {
@@ -123,16 +118,11 @@ public final class MixerModel {
     }
 
     /**
-     * The sounds tab: a header per {@link Group}, with the group's volume, and the group's sliders under it. The
-     * vehicle and environment groups are always shown, with a note when the server has no slider for them. Searching
-     * shows every match, whatever is collapsed, and only the groups that have one.
+     * The sounds tab: a header per {@link Group}, with the group's volume, and the group's sliders under it. A group
+     * without a slider isn't there at all: the server adds a slider once something is heard on it, and an empty group
+     * would give away what is still to come. Searching shows every match, whatever is collapsed.
      */
     public static List<Row> sounds(List<Sound> sounds, String filter, Set<String> collapsed) {
-        return sounds(sounds, filter, collapsed, false);
-    }
-
-    /** With {@code onlyThese}, the sounds given are all there is to show: a group without one isn't there at all. */
-    public static List<Row> sounds(List<Sound> sounds, String filter, Set<String> collapsed, boolean onlyThese) {
         String wanted = filter.toLowerCase(Locale.ROOT).trim();
         Map<Group, List<Row>> groups = new EnumMap<>(Group.class);
         for (Group group : Group.values()) groups.put(group, new ArrayList<>());
@@ -144,12 +134,10 @@ public final class MixerModel {
         }
         List<Row> rows = new ArrayList<>();
         groups.forEach((group, members) -> {
-            if (members.isEmpty() && (onlyThese || group.none.isEmpty() || !wanted.isEmpty())) return;
+            if (members.isEmpty()) return;
             boolean closed = wanted.isEmpty() && collapsed.contains(group.key());
             rows.add(new Header(group.key(), group.title, members.size(), closed, group.mix()));
-            if (closed) return;
-            if (members.isEmpty()) rows.add(new Note(group.none));
-            else rows.addAll(members);
+            if (!closed) rows.addAll(members);
         });
         return rows;
     }

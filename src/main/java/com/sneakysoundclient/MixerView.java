@@ -3,7 +3,6 @@ package com.sneakysoundclient;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.sneakysoundclient.MixerModel.Entry;
 import com.sneakysoundclient.MixerModel.Header;
-import com.sneakysoundclient.MixerModel.Note;
 import com.sneakysoundclient.MixerModel.Row;
 import com.sneakysoundclient.voice.VoiceChat;
 import net.minecraft.client.Minecraft;
@@ -135,7 +134,7 @@ final class MixerView {
         if (!players) {
             List<MixerModel.Sound> sounds = voice.sounds();
             if (only()) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
-            return MixerModel.sounds(sounds, filter, COLLAPSED, only());
+            return MixerModel.sounds(sounds, filter, COLLAPSED);
         }
         double range = voice.range();
         UUID ownGroup = voice.ownGroup();
@@ -178,7 +177,6 @@ final class MixerView {
                 switch (row) {
                     case Header header -> header(graphics, header, y, hovered);
                     case Entry entry -> entry(graphics, entry, y, hovered, mouseX, mouseY);
-                    case Note note -> graphics.text(font, note.text(), left + 14, y + 6, DIM);
                 }
             }
             y += ROW;

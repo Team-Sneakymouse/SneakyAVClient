@@ -2,7 +2,6 @@ package com.sneakysoundclient;
 
 import com.sneakysoundclient.MixerModel.Entry;
 import com.sneakysoundclient.MixerModel.Header;
-import com.sneakysoundclient.MixerModel.Note;
 import com.sneakysoundclient.MixerModel.Person;
 import com.sneakysoundclient.MixerModel.Row;
 import org.junit.jupiter.api.Test;
@@ -31,7 +30,6 @@ class MixerModelTest {
     private static List<String> describe(List<Row> rows) {
         return rows.stream().map(row -> switch (row) {
             case Header header -> "[" + header.title() + " " + header.count() + (header.collapsed() ? " closed" : "") + "]";
-            case Note note -> "<" + note.text() + ">";
             case Entry entry -> entry.title() + (entry.subtitle().isEmpty() ? "" : " (" + entry.subtitle() + ")");
         }).toList();
     }
@@ -82,19 +80,18 @@ class MixerModelTest {
             new MixerModel.Sound("sendsound", "Sounds", "Voices and sounds from the world"));
 
     @Test
-    void soundsAreInGroupsWithANoteWhereTheServerHasNoSlider() {
+    void soundsAreInGroupsAndAGroupWithNoSliderIsntShown() {
         List<Row> rows = MixerModel.sounds(sounds, "", Set.of("#players"));
         assertEquals(
-                List.of("[Background music 2]", "Boss fights", "Brickton", "[Vehicles 0]", "<This server has no vehicle sliders yet>",
-                        "[Environment 1]", "Birds", "[Boom boxes and jukeboxes 1 closed]",
+                List.of("[Background music 2]", "Boss fights", "Brickton", "[Environment 1]", "Birds", "[Boom boxes and jukeboxes 1 closed]",
                         "[Other sounds 2]", "Everything else", "Sounds (Voices and sounds from the world)"),
                 describe(rows));
         // A group has a volume of its own, which its sliders are a share of; the rest are plain sliders
         assertEquals("music", ((Header) rows.get(0)).mix());
         assertEquals("music", ((Entry) rows.get(2)).mix());
-        assertEquals("env", ((Entry) rows.get(6)).mix());
-        assertNull(((Header) rows.get(8)).mix());
-        assertNull(((Entry) rows.get(9)).mix());
+        assertEquals("env", ((Entry) rows.get(4)).mix());
+        assertNull(((Header) rows.get(6)).mix());
+        assertNull(((Entry) rows.get(7)).mix());
     }
 
     @Test
@@ -256,9 +253,9 @@ class MixerModelTest {
     @Test
     void onlyWhatIsHeardLeavesNoEmptyGroups() {
         List<MixerModel.Sound> heard = List.of(new MixerModel.Sound("vehicle_horn", "Horns", ""));
-        List<MixerModel.Row> rows = MixerModel.sounds(heard, "", java.util.Set.of(), true);
+        List<MixerModel.Row> rows = MixerModel.sounds(heard, "", java.util.Set.of());
         assertEquals(2, rows.size(), rows.toString());
         assertEquals("Vehicles", ((MixerModel.Header) rows.get(0)).title());
-        assertEquals(List.of(), MixerModel.sounds(List.of(), "", java.util.Set.of(), true));
+        assertEquals(List.of(), MixerModel.sounds(List.of(), "", java.util.Set.of()));
     }
 }
