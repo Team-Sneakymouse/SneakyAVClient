@@ -9,6 +9,9 @@ interface Speaker extends AutoCloseable {
     /** The sound device's own clock. */
     long nanos();
 
+    /** Whether the device is still there. */
+    boolean connected();
+
     /** Where the listener is and looks: position, forward and up, three each. */
     void listener(float[] pose);
 
@@ -28,11 +31,17 @@ interface Speaker extends AutoCloseable {
         /** Blocks that can be queued now. */
         int room();
 
-        /** {@link VoiceTrack#BLOCK} samples, after those queued before. */
+        /** {@link VoiceTrack#BLOCK} samples, after those queued before. This and {@link #start} throw if it can't. */
         void queue(float[] block);
 
         /** Plays what's queued from device frame {@code frame} on. */
         void start(long frame);
+
+        /** How loud it is as a whole, 0 to 1: on what's queued already too. */
+        void gain(float gain);
+
+        /** Whether any of it has been heard. */
+        boolean started();
 
         /** Whether it has played everything queued since its start. */
         boolean dry();

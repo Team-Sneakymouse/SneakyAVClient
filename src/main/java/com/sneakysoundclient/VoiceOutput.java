@@ -33,6 +33,16 @@ public interface VoiceOutput {
         return 0f;
     }
 
+    /** The sound device voice chat plays on, empty for the system's default; null if it doesn't say. */
+    default String device() {
+        return null;
+    }
+
+    /** How much later voice chat is heard than with the buffer it has by default (the player can change it). */
+    default long laterThanUsualNanos() {
+        return 0L;
+    }
+
     /** The fixed channel id of playback slot {@code slot}. */
     static UUID slotId(int slot) {
         return UUID.nameUUIDFromBytes(("sneakysoundclient:playback-slot:" + slot).getBytes(StandardCharsets.UTF_8));

@@ -23,6 +23,7 @@ import static com.sneakysoundclient.VoiceTesting.ramp;
 import static com.sneakysoundclient.VoiceTesting.sample;
 import static com.sneakysoundclient.VoiceTesting.until;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The engine through the OpenAL library the game uses, rendered to memory instead of a sound card. */
@@ -35,6 +36,7 @@ class AlSpeakerTest {
     private final VoiceEngine engine = new VoiceEngine(around);
     private final Object connection = new Object();
     private long device;
+    private IntBuffer attributes;
     private long rendered;
 
     @BeforeEach
@@ -42,11 +44,11 @@ class AlSpeakerTest {
         device = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
         assertTrue(device != 0, "no loopback device");
         around.file = ramp(dir, 600_000);
-        IntBuffer attributes = BufferUtils.createIntBuffer(16).put(new int[] {
+        attributes = BufferUtils.createIntBuffer(16).put(new int[] {
                 SOFTLoopback.ALC_FORMAT_CHANNELS_SOFT, SOFTLoopback.ALC_MONO_SOFT, SOFTLoopback.ALC_FORMAT_TYPE_SOFT, SOFTLoopback.ALC_FLOAT_SOFT,
                 ALC10.ALC_FREQUENCY, 48_000, SOFTHRTF.ALC_HRTF_SOFT, ALC10.ALC_FALSE, SOFTOutputLimiter.ALC_OUTPUT_LIMITER_SOFT, ALC10.ALC_FALSE, 0}).flip();
+        around.opener = () -> new AlSpeaker(device, attributes, EXTThreadLocalContext::alcSetThreadContext);
         engine.welcomed(connection);
-        engine.deviceOpened(() -> new AlSpeaker(device, attributes));
         engine.step();
         assertEquals("ENGINE true", around.sent.getLast());
         around.sent.clear();
@@ -54,10 +56,8 @@ class AlSpeakerTest {
 
     @AfterEach
     void tearDown() {
-        engine.unavailable("done");
+        engine.disconnected();
         engine.step();
-        ALC10.alcCloseDevice(device);
-        ALC.setCapabilities(null);
     }
 
     /** {@code millis} of sound, the clock moving with it as a sound card's does. */
@@ -124,17 +124,57 @@ class AlSpeakerTest {
     }
 
     @Test
-    void closingMidSoundLetsGoOfEverythingAndTheDeviceStillWorks() throws Exception {
+    void aStopIsHeardWithinTenMillisecondsThoughMoreIsQueued() throws Exception {
+        start(1, new VoiceOps.Place(VoiceOps.Place.Kind.POINT, 0, 0, -0.001, 0, 40f), around.server() + 100 * MS, 0);
+        render(600);
+        double full = loudness(render(50));
+        engine.operations(List.of(new VoiceOps.Stop(1, around.server() + 50 * MS, 100)), connection);
+        float[] out = render(200);
+        for (int ms = 0; ms < 195; ms += 5) {
+            double is = loudness(java.util.Arrays.copyOfRange(out, ms * 48, (ms + 5) * 48)) / full;
+            double low = Math.clamp(1 - (ms + 2.5 + 10 - 50) / 100, 0, 1);
+            double high = Math.clamp(1 - (ms + 2.5 - 10 - 50) / 100, 0, 1);
+            assertTrue(is >= low - 0.02 && is <= high + 0.02, is + " at " + ms + " ms");
+        }
+        assertEquals(0, loudness(render(50)), 1e-4);
+    }
+
+    @Test
+    void closingMidSoundLetsGoOfEverything() throws Exception {
         start(1, VoiceOps.Place.FLAT, around.server() + 100 * MS, 0);
         render(300);
-        engine.unavailable("a sound reload");
+        around.sent.clear();
+        around.device = null;
+        around.nanos += 1100 * MS;
         engine.step();
-        assertEquals(0, ALC10.alcGetError(device));
-        assertTrue(around.sent.contains("ENGINE false"));
+        assertEquals(List.of("ENGINE false"), around.sent);
         assertEquals(0, EXTThreadLocalContext.alcGetThreadContext(), "our context is gone from this thread");
         engine.operations(List.of(new VoiceOps.Stop(1, 0, 0)), connection);
         engine.step();
-        assertEquals(0, ALC10.alcGetError(device));
+    }
+
+    @Test
+    void withoutAContextOfItsOwnItTouchesNothingOfMinecrafts() {
+        long theirs = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
+        long context = ALC10.alcCreateContext(theirs, attributes);
+        assertTrue(ALC10.alcMakeContextCurrent(context));
+        engine.disconnected();
+        engine.step(); // lets go of this thread's
+        try {
+            long ours = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
+            IllegalStateException e = assertThrows(IllegalStateException.class, () -> new AlSpeaker(ours, attributes, c -> false));
+            assertTrue(e.getMessage().contains("context of its own"), e.getMessage());
+            org.lwjgl.openal.AL.setCurrentThread(org.lwjgl.openal.AL.createCapabilities(ALC.createCapabilities(theirs)));
+            assertEquals(context, ALC10.alcGetCurrentContext());
+            assertEquals(org.lwjgl.openal.AL11.AL_INVERSE_DISTANCE_CLAMPED, org.lwjgl.openal.AL11.alGetInteger(org.lwjgl.openal.AL11.AL_DISTANCE_MODEL),
+                    "Minecraft's distance model is as it was");
+        } finally {
+            org.lwjgl.openal.AL.setCurrentThread(null);
+            ALC10.alcMakeContextCurrent(0);
+            ALC10.alcDestroyContext(context);
+            ALC10.alcCloseDevice(theirs);
+            ALC.setCapabilities(null);
+        }
     }
 
     @Test

@@ -95,12 +95,15 @@ public final class SneakySoundClient implements ClientModInitializer {
                 VOICES_ENGINE.disconnected();
             }
         });
-        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cache.close());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            VOICES_ENGINE.end();
+            cache.close();
+        });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             tickPing();
             GameSurroundings.tick(VOICES_ENGINE);
         });
-        SoundDeviceHooks.begin(VOICES_ENGINE, FabricLoader.getInstance().isModLoaded("voicechat"));
+        VOICES_ENGINE.begin();
     }
 
     /**
@@ -162,7 +165,10 @@ public final class SneakySoundClient implements ClientModInitializer {
             switch (in.readUnsignedByte()) {
                 case WELCOME -> {
                     int protocol = in.readInt();
-                    if (welcomed) return; // a repeat, after the channel was registered: not a sign of life
+                    if (welcomed) { // a repeat, after the channel was registered: not a sign of life
+                        VOICES_ENGINE.asked(connection);
+                        return;
+                    }
                     lastPongNanos = System.nanoTime();
                     LOGGER.info("SneakySendSound server says WELCOME (protocol {})", protocol);
                     welcomed = true;

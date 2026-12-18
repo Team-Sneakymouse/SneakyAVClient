@@ -12,7 +12,8 @@ import com.jcraft.jorbis.Info;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.function.BooleanSupplier;
 
@@ -40,6 +41,10 @@ public final class AudioDecoder {
     interface Sink extends Resampler.Out {
         /** Called for every page or read, sound or not: the place to stop if nobody wants it any more. */
         void check();
+
+        /** Called before making tables that take {@code bytes}, held until the decode ends. */
+        default void reserve(long bytes) throws IOException {
+        }
     }
 
     static Pcm decode(Path file) throws IOException {
@@ -59,15 +64,21 @@ public final class AudioDecoder {
 
     /** Decodes into {@code out} from the start, with the same limits and checks whatever takes it. */
     static void decode(Path file, int maxSeconds, Sink out) throws IOException {
-        try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
-            // by what the bytes are, not the name they were stored under: an OFFER's extension is the server's word
-            in.mark(12);
-            byte[] magic = in.readNBytes(12);
-            in.reset();
-            if (magic.length == 12 && ascii(magic, 0, "OggS")) decodeOgg(in, maxSeconds, out);
-            else if (magic.length == 12 && ascii(magic, 0, "RIFF") && ascii(magic, 8, "WAVE")) decodeWav(in, Files.size(file), maxSeconds, out);
-            else throw new IOException("not an Ogg or WAV file");
+        try (FileChannel open = FileChannel.open(file)) {
+            decode(open, maxSeconds, out);
         }
+    }
+
+    /** As above, from the start of a file that's open and stays open. */
+    static void decode(FileChannel file, int maxSeconds, Sink out) throws IOException {
+        InputStream in = new BufferedInputStream(Channels.newInputStream(file.position(0)));
+        // by what the bytes are, not the name they were stored under: an OFFER's extension is the server's word
+        in.mark(12);
+        byte[] magic = in.readNBytes(12);
+        in.reset();
+        if (magic.length == 12 && ascii(magic, 0, "OggS")) decodeOgg(in, maxSeconds, out);
+        else if (magic.length == 12 && ascii(magic, 0, "RIFF") && ascii(magic, 8, "WAVE")) decodeWav(in, file.size(), maxSeconds, out);
+        else throw new IOException("not an Ogg or WAV file");
     }
 
     private static void check(int channels, float rate) throws IOException {
@@ -83,8 +94,9 @@ public final class AudioDecoder {
         private final int maxSeconds;
         private long frames;
 
-        Mono(int rate, int maxSeconds, Sink out) {
-            this.resampler = rate == RATE ? null : new Resampler(rate, RATE);
+        Mono(int rate, int maxSeconds, Sink out) throws IOException {
+            if (rate != RATE) out.reserve(Resampler.bytes(rate, RATE));
+            this.resampler = rate == RATE ? null : new Resampler(rate, RATE, out::check);
             this.out = out;
             this.maxFrames = (long) maxSeconds * rate;
             this.maxSeconds = maxSeconds;
@@ -136,6 +148,7 @@ public final class AudioDecoder {
                 if (result == 0) {
                     // a header packet is assembled whole before it's checked: bound what that can take
                     if ((headerBytes += READ) > MAX_HEADER_BYTES) throw new IOException("Vorbis headers too big");
+                    pcmOut.reserve(READ);
                     if (!feed(sync, in)) throw new IOException("Ogg file ends inside its headers");
                 } else if (result == 1) {
                     stream.pagein(page);
@@ -144,7 +157,7 @@ public final class AudioDecoder {
                         if (r == 0) break;
                         if (r < 0) throw new IOException("broken Vorbis header");
                         checkComment(packet); // any header packet that says it's comments
-                        checkSetup(packet, ident); // and any that says it's the setup
+                        pcmOut.reserve(checkSetup(packet, ident)); // and any that says it's the setup
                         if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
                         headers++;
                     }

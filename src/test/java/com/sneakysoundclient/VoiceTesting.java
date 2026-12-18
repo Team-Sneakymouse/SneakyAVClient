@@ -83,6 +83,19 @@ final class VoiceTesting {
         boolean synced = true;
         float volume = 1f;
         final List<String> sent = new ArrayList<>();
+        /** The player's choice of device; null for no voice chat. */
+        volatile String device = "";
+        java.util.function.Supplier<Speaker> opener;
+
+        @Override
+        public String device() {
+            return device;
+        }
+
+        @Override
+        public Speaker open(String device) {
+            return opener.get();
+        }
 
         @Override
         public Long serverOffset() {

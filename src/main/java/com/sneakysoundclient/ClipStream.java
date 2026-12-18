@@ -1,11 +1,13 @@
 package com.sneakysoundclient;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * A voice's samples along its timeline (its clip, then its loop over and over), decoded a little ahead of where the
@@ -35,6 +37,49 @@ final class ClipStream implements AutoCloseable {
 
     static {
         DECODERS.allowCoreThreadTimeOut(true);
+    }
+
+    /**
+     * What all decoders together may hold: rings, loops, resampling tables and what a file's headers ask for. 32
+     * ordinary songs at odd pitches take about 70 MB; a file made to need more than is left isn't played here.
+     */
+    static final long MAX_BYTES = 96L << 20;
+    private static final AtomicLong HELD = new AtomicLong();
+
+    /** One decoder's share of {@link #MAX_BYTES}, or a part of it. */
+    private static final class Share implements AutoCloseable {
+        private long bytes;
+
+        void take(long more) throws NoRoom {
+            if (HELD.addAndGet(more) > MAX_BYTES) {
+                HELD.addAndGet(-more);
+                throw new NoRoom();
+            }
+            bytes += more;
+        }
+
+        @Override
+        public void close() {
+            HELD.addAndGet(-bytes);
+            bytes = 0;
+        }
+    }
+
+    /** What decoders hold now. */
+    static long held() {
+        return HELD.get();
+    }
+
+    /** Voices waiting for a decoder. */
+    static int waiting() {
+        return DECODERS.getQueue().size();
+    }
+
+    /** {@link #MAX_BYTES} are in use. */
+    static final class NoRoom extends IOException {
+        NoRoom() {
+            super("no memory left for another voice");
+        }
     }
 
     /** Where the file is, held in the cache from {@link #open} until {@link #close}. */
@@ -69,7 +114,7 @@ final class ClipStream implements AutoCloseable {
     private final Source source;
     private final long from;
     // all guarded by this
-    private final short[] ring = new short[RING];
+    private short[] ring;
     /** The oldest sample kept: those before it are gone, or never wanted. */
     private long base;
     /** After the newest. */
@@ -77,6 +122,7 @@ final class ClipStream implements AutoCloseable {
     private boolean over;
     private IOException failure;
     private volatile boolean closed;
+    private final Runnable task = this::run;
 
     ClipStream(VoiceOps.Play play, Source source, long from) {
         this.play = play;
@@ -87,16 +133,19 @@ final class ClipStream implements AutoCloseable {
     }
 
     ClipStream begin() {
-        DECODERS.execute(this::run);
+        DECODERS.execute(task);
         return this;
     }
 
     /** Decodes until the timeline ends or it's closed. Tests call it on a thread of theirs. */
     void run() {
         if (closed) return;
-        try (source) {
-            Path file = source.open();
-            if (file == null) throw new NoFile();
+        // one open file for the whole voice: each time round a loop it's read again from its start
+        try (source; Share share = new Share(); FileChannel file = open()) {
+            share.take(RING * 2L);
+            synchronized (this) {
+                ring = new short[RING];
+            }
             long at = from;
             short[] loop = null;
             while (!closed) {
@@ -104,6 +153,7 @@ final class ClipStream implements AutoCloseable {
                 if (position < 0) break;
                 int left = play.length() - position;
                 if (loop == null && position == play.loopFrom() && left <= KEPT) {
+                    share.take(left * 2L);
                     short[] kept = new short[left];
                     decode(file, position, (samples, offset, n) -> System.arraycopy(samples, 0, kept, offset, n));
                     loop = kept;
@@ -127,6 +177,12 @@ final class ClipStream implements AutoCloseable {
         }
     }
 
+    private FileChannel open() throws IOException {
+        Path file = source.open();
+        if (file == null) throw new NoFile();
+        return FileChannel.open(file);
+    }
+
     private synchronized void end(IOException cause) {
         over = true;
         failure = cause;
@@ -138,37 +194,62 @@ final class ClipStream implements AutoCloseable {
     }
 
     /** The clip as played from {@code position} to its end: at its pitch, cut or filled up with silence to its length. */
-    private void decode(Path file, int position, Blocks blocks) throws IOException {
+    private void decode(FileChannel file, int position, Blocks blocks) throws IOException {
         Clip clip = new Clip(position, blocks);
-        Resampler pitch = play.rate() == AudioDecoder.RATE ? null : new Resampler(play.rate(), AudioDecoder.RATE);
-        try {
-            AudioDecoder.decode(file, AudioDecoder.MAX_SECONDS, new AudioDecoder.Sink() {
-                private final float[] block = new float[BLOCK];
-                private int filled;
-
-                @Override
-                public void put(float sample) throws IOException {
-                    if (pitch == null) {
-                        clip.put(sample);
-                        return;
-                    }
-                    // as the server: each 48 kHz sample is a whole number before the pitch is applied
-                    block[filled++] = whole(sample);
-                    if (filled < BLOCK) return;
-                    filled = 0;
-                    pitch.push(block, BLOCK, clip);
-                }
-
-                @Override
-                public void check() {
-                    if (closed) throw new CancellationException();
-                }
-            });
-            if (pitch != null) pitch.finish(clip);
+        try (Share share = new Share()) {
+            Samples samples = new Samples(clip, share);
+            AudioDecoder.decode(file, AudioDecoder.MAX_SECONDS, samples);
+            samples.finish();
             if (clip.seen == 0) throw new IOException("no audio in it");
             while (true) clip.put(0f);
         } catch (Enough e) {
             clip.flush();
+        }
+    }
+
+    /** The file's 48 kHz samples on their way into a clip, at its pitch. */
+    private final class Samples implements AudioDecoder.Sink {
+        private final Clip clip;
+        private final Share share;
+        private final Resampler pitch;
+        private final float[] block = new float[BLOCK];
+        private int filled;
+
+        Samples(Clip clip, Share share) throws IOException {
+            this.clip = clip;
+            this.share = share;
+            if (play.rate() != AudioDecoder.RATE) reserve(Resampler.bytes(play.rate(), AudioDecoder.RATE));
+            pitch = play.rate() == AudioDecoder.RATE ? null : new Resampler(play.rate(), AudioDecoder.RATE, this::check);
+        }
+
+        @Override
+        public void put(float sample) throws IOException {
+            if (pitch == null) {
+                clip.put(sample);
+                return;
+            }
+            // as the server: each 48 kHz sample is a whole number before the pitch is applied
+            block[filled++] = whole(sample);
+            if (filled < BLOCK) return;
+            filled = 0;
+            pitch.push(block, BLOCK, clip);
+        }
+
+        /** The file is over: what's left of the last block too. */
+        void finish() throws IOException {
+            if (pitch == null) return;
+            pitch.push(block, filled, clip);
+            pitch.finish(clip);
+        }
+
+        @Override
+        public void check() {
+            if (closed) throw new CancellationException();
+        }
+
+        @Override
+        public void reserve(long bytes) throws IOException {
+            share.take(bytes);
         }
     }
 
@@ -271,6 +352,7 @@ final class ClipStream implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
+        DECODERS.remove(task); // if its turn hasn't come, it needn't
         synchronized (this) {
             notifyAll();
         }

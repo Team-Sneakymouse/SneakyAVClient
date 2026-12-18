@@ -1,5 +1,6 @@
 package com.sneakysoundclient;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -9,16 +10,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 /**
  * Plays the voices the server hands over from voice chat ("Voices" in docs/companion-protocol.md), on one thread of its
- * own. Every other thread only leaves it work ({@link #later}). It plays while Minecraft has its sound device open
- * ({@link #deviceOpened}, {@link #deviceClosing}) and tells the server whenever that changes; whatever goes wrong here
- * ends in FAILED or ENGINE (not ready), and the server goes back to voice chat.
+ * own and a sound device of its own, open while it's connected to a server that uses voices. Only that thread touches
+ * either; every other one leaves it word. It tells the server whenever it becomes ready or stops being; whatever goes
+ * wrong here ends in FAILED or ENGINE (not ready), and the server goes back to voice chat.
  */
 final class VoiceEngine {
 
@@ -35,14 +33,35 @@ final class VoiceEngine {
     private static final int MAX_MISSING = 2 * AudioDecoder.RATE;
     private static final long STEP_NANOS = 5_000_000L;
     private static final long IDLE_NANOS = 50_000_000L;
-    static final long CLOSE_MILLIS = 1000;
+    /** The thread sleeps this long while there's no server to play for. */
+    private static final long AWAY_NANOS = 1_000_000_000L;
+    /** The game waits this long for the device to be closed as it exits. */
+    private static final long END_MILLIS = 1000;
+    /** The player's choice of device is looked at this often. */
+    private static final long LOOK_NANOS = 1_000_000_000L;
+    /** After a failure the device is opened again after 1 s, and twice as long each time until it lasts {@link #LASTED}. */
+    private static final long RETRY_NANOS = 1_000_000_000L;
+    private static final long MAX_RETRY_NANOS = 300_000_000_000L;
+    private static final long LASTED = 60_000_000_000L;
+    /** Operations waiting; a server that sends more than this engine can take starts over. */
+    static final int MAX_WAITING = 4096;
+    /** Operations done in one step, so however many wait, the voices playing get their sound in between. */
+    private static final int OPERATIONS_PER_STEP = 128;
+    /** A voice that isn't heard this long after its start (500 ms) never will be. */
+    private static final int SILENT = AudioDecoder.RATE / 2;
     private static final long CLOCK_JUMP_NANOS = 25_000_000L;
     private static final int CLOCK_SMOOTHING = 200;
-    /** Volumes are read again after this many steps. */
-    private static final int VOLUME_STEPS = 10;
+    /** Volumes are read again this often. */
+    private static final long VOLUME_NANOS = 50_000_000L;
 
     /** The game and voice chat, as the engine needs them. Called on its thread. */
     interface Surroundings {
+        /** The sound device voices should play on, empty for the system's default; null while there's none to play on. */
+        String device();
+
+        /** Opens a sound device. Throws {@link IllegalStateException} if it can't be used. */
+        Speaker open(String device);
+
         /** Server time minus System.nanoTime(), or null while it isn't known. */
         Long serverOffset();
 
@@ -82,11 +101,34 @@ final class VoiceEngine {
         long nextFrame;
         boolean saidPlaying;
         boolean filled;
+        /** Fades out what's with the speaker already: from frame {@link #outAt}, from how loud it was then. */
+        long outAt = Long.MAX_VALUE;
+        int outFrames;
+        float outFrom = 1f;
+        float outGain = 1f;
 
         Voice(VoiceOps.Play play) {
             this.play = play;
             place = play.place();
             level = play.level();
+        }
+
+        /** Ends what's queued too, from {@code at} on, unless it ends sooner already. */
+        void fadeOut(long at, int frames) {
+            if (outAt != Long.MAX_VALUE && at + frames >= outAt + outFrames) return;
+            outAt = at;
+            outFrames = frames;
+            outFrom = outGain;
+        }
+
+        /** False once it has faded out. */
+        boolean fading(long now) {
+            if (now < outAt) return true;
+            if (now >= outAt + outFrames) return false;
+            float gain = outFrom * (1f - (float) (now - outAt) / outFrames);
+            if (gain != outGain) out.gain(gain);
+            outGain = gain;
+            return true;
         }
 
         void close() {
@@ -96,24 +138,38 @@ final class VoiceEngine {
     }
 
     private final Surroundings around;
-    private final ConcurrentLinkedQueue<Runnable> work = new ConcurrentLinkedQueue<>();
     private volatile Thread thread;
-    /** The speaker couldn't be closed in time: the device is gone, so nothing of it may be touched. */
-    private volatile boolean lost;
+    private volatile boolean ending;
+    private final Object lock = new Object();
+    // word from other threads, guarded by lock
+    private final ArrayDeque<VoiceOps.Op> waiting = new ArrayDeque<>();
+    private Object session;
+    private boolean newSession;
+    private boolean dropVoices;
+    private boolean tooMany;
+    private boolean asked;
+
     private final Map<Integer, Moving> entities = new ConcurrentHashMap<>();
     private volatile Set<Integer> watched = Set.of();
 
     // the engine thread's from here on
-    private volatile Object connection;
+    private Object connection;
     private Speaker speaker;
-    private String notReady = "Minecraft's sound isn't running";
+    private String notReady = "no sound device yet";
+    private boolean announced;
+    /** The device that was asked for, when it was opened, and when its choice was last looked at. */
+    private String device;
+    private long openedAt;
+    private long lookedAt;
+    private long openAt;
+    private long pause = RETRY_NANOS / 2;
     private final Map<Integer, Voice> voices = new HashMap<>();
     private final long[] clock = new long[31];
     private int clocks;
     /** Device clock minus System.nanoTime(). */
     private long deviceOffset;
     private final Map<String, Float> volumes = new HashMap<>();
-    private int steps;
+    private long volumesAt;
     private final float[] block = new float[VoiceTrack.BLOCK];
 
     VoiceEngine(Surroundings around) {
@@ -122,10 +178,7 @@ final class VoiceEngine {
 
     // ---- from other threads
 
-    /** Runs {@code task} on the engine's thread, in order. */
-    private void later(Runnable task) {
-        if (lost) return;
-        work.add(task);
+    private void wake() {
         LockSupport.unpark(thread);
     }
 
@@ -139,58 +192,63 @@ final class VoiceEngine {
         t.start();
     }
 
-    /** Minecraft has opened a sound device; {@code opener} makes a speaker on it. */
-    void deviceOpened(java.util.function.Supplier<Speaker> opener) {
-        later(() -> open(opener));
-    }
-
-    /** Voices can't play here, whatever the device. */
-    void unavailable(String reason) {
-        later(() -> close(reason));
-    }
-
-    /**
-     * Minecraft is about to close its sound device: returns once nothing here uses it any more, or after a second, when
-     * the engine's thread won't touch it again.
-     */
-    void deviceClosing() {
-        if (thread == null) return;
-        CountDownLatch closed = new CountDownLatch(1);
-        later(() -> {
-            close("Minecraft's sound is restarting");
-            closed.countDown();
-        });
+    /** The game is closing: waits a moment for the device to be closed. */
+    void end() {
+        ending = true;
+        Thread t = thread;
+        if (t == null) return;
+        wake();
         try {
-            if (closed.await(CLOSE_MILLIS, TimeUnit.MILLISECONDS)) return;
+            t.join(END_MILLIS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        lost = true;
-        Object to = connection;
-        if (to != null) around.send(to, VoiceOps.engine(false, "stuck")); // the engine's thread can't say it any more
-        SneakySoundClient.LOGGER.warn("Voices didn't let go of the sound device in time: they're off until the game restarts");
     }
 
     /** WELCOME: a new session on {@code connection}. */
     void welcomed(Object connection) {
-        later(() -> {
-            dropAll();
-            this.connection = connection;
-            announce();
-        });
+        session(connection);
     }
 
     void disconnected() {
-        later(() -> {
-            dropAll();
-            connection = null;
-        });
+        session(null);
+    }
+
+    private void session(Object connection) {
+        synchronized (lock) {
+            waiting.clear();
+            dropVoices = tooMany = asked = false;
+            session = connection;
+            newSession = true;
+        }
+        wake();
+    }
+
+    /** WELCOME again in the same session: the server may not know how things are here. */
+    void asked(Object connection) {
+        synchronized (lock) {
+            if (connection == session) asked = true;
+        }
+        wake();
     }
 
     void operations(List<VoiceOps.Op> ops, Object connection) {
-        later(() -> {
-            if (connection != null && connection == this.connection) ops.forEach(this::apply);
-        });
+        synchronized (lock) {
+            if (connection == null || connection != session) return;
+            for (VoiceOps.Op op : ops) {
+                boolean full = waiting.size() >= MAX_WAITING;
+                if (full || op instanceof VoiceOps.Reset) {
+                    // either way every voice ends, so nothing before this matters any more
+                    waiting.clear();
+                    dropVoices = true;
+                    tooMany |= full;
+                    if (full) break;
+                } else {
+                    waiting.add(op);
+                }
+            }
+        }
+        wake();
     }
 
     /** Entities whose positions are wanted ({@link #entityAt}). */
@@ -198,12 +256,8 @@ final class VoiceEngine {
         return watched;
     }
 
-    /** Where an entity is this client tick; null if it isn't there. */
+    /** Where an entity is this client tick. */
     void entityAt(int id, double[] at) {
-        if (at == null) {
-            entities.remove(id);
-            return;
-        }
         Moving before = entities.get(id);
         entities.put(id, before == null ? new Moving(at[0], at[1], at[2], at[0], at[1], at[2], around.nanoTime())
                 : new Moving(before.x, before.y, before.z, at[0], at[1], at[2], around.nanoTime()));
@@ -212,53 +266,106 @@ final class VoiceEngine {
     // ---- the engine's thread
 
     private void loop() {
-        while (!lost) {
+        while (!ending) {
             step();
-            if (work.isEmpty()) LockSupport.parkNanos(this, voices.isEmpty() ? IDLE_NANOS : STEP_NANOS);
+            boolean more;
+            synchronized (lock) {
+                more = newSession || !waiting.isEmpty();
+            }
+            if (!more) LockSupport.parkNanos(this, connection == null ? AWAY_NANOS : voices.isEmpty() ? IDLE_NANOS : STEP_NANOS);
         }
+        connection = null;
+        shut("closing");
     }
 
-    /** Does the work left for it, then moves every voice on. Nothing gets past it. */
+    /**
+     * Takes the word left for it, what ends voices first, looks after the device, then moves every voice on. Nothing
+     * gets past it.
+     */
     void step() {
-        for (Runnable task = work.poll(); task != null; task = work.poll()) {
-            if (lost) return;
-            try {
-                task.run();
-            } catch (Exception | LinkageError e) {
-                broken(e);
-            }
+        boolean fresh, drop, flooded, tell;
+        List<VoiceOps.Op> ops = new ArrayList<>();
+        Object current;
+        synchronized (lock) {
+            fresh = newSession;
+            drop = dropVoices;
+            flooded = tooMany;
+            tell = asked || fresh;
+            current = session;
+            newSession = dropVoices = tooMany = asked = false;
+            while (ops.size() < OPERATIONS_PER_STEP && !waiting.isEmpty()) ops.add(waiting.remove());
         }
-        if (speaker == null || lost) return;
+        announced = false;
         try {
+            if (fresh || drop) dropAll();
+            if (fresh) {
+                connection = current;
+                openAt = around.nanoTime();
+            }
+            if (flooded && speaker != null) {
+                SneakySoundClient.LOGGER.warn("The server sent more for voices than can be done: starting over with them");
+                around.send(connection, VoiceOps.engine(false, "too much at once"));
+                announce();
+            }
+            device();
+            if (tell && !announced) announce();
+            for (VoiceOps.Op op : ops) apply(op);
+            if (speaker == null) return;
             readClock();
             if (!voices.isEmpty()) play();
         } catch (Exception | LinkageError e) {
-            broken(e);
+            SneakySoundClient.LOGGER.warn("Voices stopped, back to voice chat for them", e);
+            failed("an error");
         }
     }
 
-    private void broken(Throwable e) {
-        SneakySoundClient.LOGGER.warn("Voices stopped, back to voice chat for them", e);
-        close("an error");
-    }
-
-    private void open(java.util.function.Supplier<Speaker> opener) {
-        close("opening");
-        String reason = null;
+    /** Opens the device while there's a server to play for, and follows the player's choice of it. */
+    private void device() {
+        if (connection == null) {
+            if (speaker != null) shut("not connected");
+            return;
+        }
+        long now = around.nanoTime();
+        if (speaker != null && !speaker.connected()) {
+            failed("the sound device is gone");
+        } else if (speaker != null && now - lookedAt >= LOOK_NANOS) {
+            lookedAt = now;
+            if (!Objects.equals(around.device(), device)) {
+                shut("changing the sound device");
+                openAt = now;
+            }
+        }
+        if (speaker != null || now - openAt < 0) return;
+        device = around.device();
+        openedAt = lookedAt = now;
+        if (device == null) {
+            notReady = "voice chat isn't there";
+            openAt = now + LOOK_NANOS;
+            return;
+        }
         try {
-            speaker = opener.get();
-            SneakySoundClient.LOGGER.info("Voices can play on Minecraft's sound device");
+            speaker = around.open(device);
         } catch (Exception | LinkageError e) {
-            reason = "can't use this sound device"; // what went wrong stays in the log here
-            SneakySoundClient.LOGGER.info("Voices stay on voice chat: {}", e.toString());
+            SneakySoundClient.LOGGER.info("Voices stay on voice chat: {}", e.toString()); // what went wrong stays in the log here
+            failed("can't use this sound device");
+            return;
         }
+        SneakySoundClient.LOGGER.info("Voices can play here");
         clocks = 0;
-        notReady = reason;
+        notReady = null;
         announce();
     }
 
-    /** Ends every voice and lets go of the sound device, whatever fails on the way. */
-    private void close(String reason) {
+    /** The device is no use: closed, and opened again in a while. */
+    private void failed(String reason) {
+        shut(reason);
+        long now = around.nanoTime();
+        pause = now - openedAt > LASTED ? RETRY_NANOS : Math.min(MAX_RETRY_NANOS, pause * 2);
+        openAt = now + pause;
+    }
+
+    /** Ends every voice and closes the device, whatever fails on the way. */
+    private void shut(String reason) {
         Speaker old = speaker;
         speaker = null;
         notReady = reason;
@@ -277,7 +384,9 @@ final class VoiceEngine {
     }
 
     private void announce() {
-        if (connection != null && !lost) around.send(connection, VoiceOps.engine(speaker != null, notReady == null ? "" : notReady));
+        if (connection == null) return;
+        announced = true;
+        around.send(connection, VoiceOps.engine(speaker != null, notReady == null ? "" : notReady));
     }
 
     private void dropAll() {
@@ -334,7 +443,10 @@ final class VoiceEngine {
         // before it's heard at all: nothing of it is, though its first blocks may be queued already
         boolean unheard = voice.track != null && now() < voice.startFrame && frameAt(stop.atNanos()) <= voice.startFrame;
         if (voice.track != null && !unheard) {
-            voice.track.stop(Math.max(voice.nextFrame, frameAt(stop.atNanos())), frames(stop.fadeMillis()));
+            long at = frameAt(stop.atNanos());
+            // to the sample in what isn't queued yet; else the speaker fades what is
+            if (at >= voice.nextFrame) voice.track.stop(at, frames(stop.fadeMillis()));
+            else voice.fadeOut(Math.max(at, now()), frames(stop.fadeMillis()));
         } else if (unheard || voice.start == null || stop.atNanos() - voice.start.atNanos() <= 0 || frameAt(stop.atNanos()) <= now()) {
             voices.remove(voice.play.voice());
             voice.close();
@@ -367,7 +479,8 @@ final class VoiceEngine {
     private void readClock() {
         long before = around.nanoTime();
         long device = speaker.nanos();
-        clock[clocks++ % clock.length] = device - (before + (around.nanoTime() - before) / 2);
+        clock[clocks % clock.length] = device - (before + (around.nanoTime() - before) / 2);
+        if (++clocks == 3 * clock.length) clocks -= clock.length; // counts no further: only whether it's full matters
         long[] sorted = Arrays.copyOf(clock, Math.min(clocks, clock.length));
         Arrays.sort(sorted);
         long middle = sorted[sorted.length / 2];
@@ -393,14 +506,19 @@ final class VoiceEngine {
 
     private void play() {
         if (around.serverOffset() == null) return; // no PONG yet
-        if (steps++ % VOLUME_STEPS == 0) volumes.clear();
+        if (around.nanoTime() - volumesAt >= VOLUME_NANOS) {
+            volumes.clear();
+            volumesAt = around.nanoTime();
+        }
         float[] listener = around.listener();
         if (listener != null) speaker.listener(listener);
         for (Voice voice : List.copyOf(voices.values())) {
-            if (lost) return;
             boolean on = false;
             try {
                 on = voice.track == null ? ready(voice) : sound(voice, listener != null);
+            } catch (RuntimeException e) {
+                SneakySoundClient.LOGGER.info("Can't play {}: {}", voice.play.hash(), e.toString());
+                fail(voice.play.voice(), VoiceOps.OTHER, "the sound device can't play it");
             } finally {
                 if (!on) {
                     voices.remove(voice.play.voice());
@@ -442,6 +560,10 @@ final class VoiceEngine {
         voice.startFrame = start;
         voice.nextFrame = start;
         fill(voice, place(voice));
+        if (start - now() < TOO_LATE) { // that took too long
+            fail(id, VoiceOps.LATE, "too busy to start it in time");
+            return false;
+        }
         voice.out.start(start);
         return true;
     }
@@ -452,6 +574,7 @@ final class VoiceEngine {
         SneakySoundClient.LOGGER.info("Can't play {}: {}", voice.play.hash(), failure.toString());
         // only what kind of failure: an error's own words can name folders on this computer
         if (failure instanceof ClipStream.NoFile) fail(voice.play.voice(), VoiceOps.NO_FILE, "not in the cache");
+        else if (failure instanceof ClipStream.NoRoom) fail(voice.play.voice(), VoiceOps.FULL, "no memory left for it");
         else fail(voice.play.voice(), VoiceOps.UNPLAYABLE, "can't be decoded");
         return true;
     }
@@ -459,11 +582,16 @@ final class VoiceEngine {
     /** Keeps a voice going. False once it's over. */
     private boolean sound(Voice voice, boolean heard) {
         long now = now();
-        if (undecodable(voice)) return false;
+        if (undecodable(voice) || !voice.fading(now)) return false;
         boolean placed = place(voice) && heard;
         if (!voice.saidPlaying && now >= voice.startFrame) {
-            voice.saidPlaying = true;
-            around.send(connection, VoiceOps.playing(voice.play.voice()));
+            if (voice.out.started()) {
+                voice.saidPlaying = true;
+                around.send(connection, VoiceOps.playing(voice.play.voice()));
+            } else if (now - voice.startFrame > SILENT) {
+                fail(voice.play.voice(), VoiceOps.OTHER, "the sound device doesn't play it");
+                return false;
+            }
         }
         if (voice.out.dry()) {
             if (voice.filled) return false;
@@ -494,7 +622,7 @@ final class VoiceEngine {
         }
     }
 
-    /** Puts a voice where it's heard from. False if that isn't known: an entity that isn't here. */
+    /** Puts a voice where it's heard from. False if that isn't known: an entity that was never here. */
     private boolean place(Voice voice) {
         VoiceOps.Place place = voice.place;
         switch (place.kind()) {

@@ -1,5 +1,6 @@
 package com.sneakysoundclient;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -37,6 +38,17 @@ class VoiceEngineTest {
         /** Goes forward this much at a time, as real ones do. */
         long period = 1;
         long wobble;
+        boolean plugged = true;
+        /** Takes what it's given and never plays it. */
+        boolean mute;
+        /** Runs whenever it's given a block. */
+        Runnable onQueue = () -> { };
+
+        @Override
+        public boolean connected() {
+            assertFalse(closed, "used after it was closed");
+            return plugged;
+        }
 
         @Override
         public long nanos() {
@@ -69,6 +81,7 @@ class VoiceEngineTest {
             int startedWith;
             boolean closed;
             double[] at;
+            float gain = 1f;
 
             private long played() {
                 return start < 0 ? 0 : Math.max(0, (Speaker.frame(around.nanos - 400 * MS) - start) / VoiceTrack.BLOCK);
@@ -91,6 +104,7 @@ class VoiceEngineTest {
 
             @Override
             public void queue(float[] block) {
+                onQueue.run();
                 blocks.add(block.clone());
             }
 
@@ -98,6 +112,16 @@ class VoiceEngineTest {
             public void start(long frame) {
                 start = frame;
                 startedWith = start < 0 ? 0 : startedWith;
+            }
+
+            @Override
+            public void gain(float gain) {
+                this.gain = gain;
+            }
+
+            @Override
+            public boolean started() {
+                return !mute && start >= 0 && Speaker.frame(around.nanos - 400 * MS) >= start;
             }
 
             @Override
@@ -115,13 +139,16 @@ class VoiceEngineTest {
     @BeforeEach
     void setUp() throws Exception {
         around.file = ramp(dir, 600_000);
+        around.opener = () -> speaker = new Fake();
         engine.welcomed(connection);
-        open();
-        around.sent.clear();
+        engine.step();
+        assertEquals(List.of("ENGINE true"), sent());
     }
 
-    private void open() {
-        engine.deviceOpened(() -> speaker = new Fake());
+    /** Ends its decoders: they share threads and memory with the other tests'. */
+    @AfterEach
+    void tearDown() {
+        engine.disconnected();
         engine.step();
     }
 
@@ -205,7 +232,6 @@ class VoiceEngineTest {
         around.file = null; // will never be ready
         VoiceEngine slow = new VoiceEngine(new Never(around));
         slow.welcomed(connection);
-        slow.deviceOpened(() -> speaker = new Fake());
         slow.step();
         sent();
         slow.operations(List.of(voice(2, 0, 0), new VoiceOps.Start(2, around.server() + 300 * MS, 50)), connection);
@@ -220,6 +246,16 @@ class VoiceEngineTest {
     /** Files that take for ever to open. */
     private record Never(VoiceTesting.Around around) implements VoiceEngine.Surroundings {
         static final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+
+        @Override
+        public String device() {
+            return around.device();
+        }
+
+        @Override
+        public Speaker open(String device) {
+            return around.open(device);
+        }
 
         @Override
         public Long serverOffset() {
@@ -313,26 +349,189 @@ class VoiceEngineTest {
         }
     }
 
-    @Test
-    void theDeviceGoingAwayMidSwitchEndsEverythingWithOneEngineMessage() throws Exception {
+    /** A voice between START and its time, one READY and one being prepared. */
+    private Fake midSwitch() throws Exception {
         prepared(voice(1, 0, 0));
-        send(new VoiceOps.Start(1, around.server() + 250 * MS, 50)); // between START and its time
+        send(new VoiceOps.Start(1, around.server() + 250 * MS, 50));
         pass(100);
-        prepared(voice(2, 0, 0)); // READY, no START yet
-        send(voice(3, 0, 0)); // being prepared
+        prepared(voice(2, 0, 0));
+        send(voice(3, 0, 0));
         sent();
-        Fake gone = speaker;
-        engine.begin(); // its own thread, as in the game, so the wait is real
-        engine.deviceClosing();
-        assertTrue(gone.closed);
-        assertTrue(gone.voices.getFirst().closed);
+        return speaker;
+    }
+
+    @Test
+    void unpluggingTheDeviceMidSwitchEndsEverythingAndOpensItAgain() throws Exception {
+        Fake gone = midSwitch();
+        gone.plugged = false;
+        engine.step();
+        assertTrue(gone.closed && gone.voices.getFirst().closed);
         assertEquals(List.of("ENGINE false"), sent().stream().filter(s -> !s.equals("READY 3")).toList());
-        engine.operations(List.of(voice(4, 0, 0), new VoiceOps.Start(1, around.server() + 250 * MS, 50)), connection);
-        until("an answer", () -> !around.sent.isEmpty());
+        send(voice(4, 0, 0), new VoiceOps.Start(1, around.server() + 250 * MS, 50));
         assertEquals(List.of("FAILED 4 " + VoiceOps.NO_ENGINE), sent());
-        engine.deviceOpened(() -> speaker = new Fake());
-        until("ready again", () -> around.sent.contains("ENGINE true"));
+        pass(1100);
         assertEquals(List.of("ENGINE true"), sent(), "the old voices don't come back by themselves");
+        assertTrue(gone != speaker);
+    }
+
+    @Test
+    void anotherDeviceIsFollowedWithinASecond() throws Exception {
+        Fake old = midSwitch();
+        around.opener = () -> {
+            assertTrue(old.closed, "never two at once");
+            return speaker = new Fake();
+        };
+        around.device = "Headphones";
+        pass(1100);
+        assertTrue(old.voices.getFirst().closed);
+        assertEquals(List.of("ENGINE false", "ENGINE true"), sent().stream().filter(s -> s.startsWith("ENGINE")).toList());
+        around.device = null; // voice chat is gone
+        pass(1100);
+        assertEquals(List.of("ENGINE false"), sent());
+    }
+
+    @Test
+    void aDeviceThatKeepsFailingIsTriedLessAndLess() throws Exception {
+        int[] tries = {0};
+        speaker.plugged = false;
+        around.opener = () -> {
+            tries[0]++;
+            speaker = new Fake();
+            speaker.plugged = false;
+            return speaker;
+        };
+        pass(60_000);
+        assertTrue(tries[0] >= 4 && tries[0] <= 7, tries[0] + " tries in a minute");
+    }
+
+    @Test
+    void everyWelcomeIsAnsweredAndARepeatChangesNothing() throws Exception {
+        prepared(voice(1, 0, 0));
+        engine.asked(connection);
+        engine.step();
+        assertEquals(List.of("ENGINE true"), sent());
+        send(new VoiceOps.Start(1, around.server() + 250 * MS, 50));
+        pass(300);
+        assertEquals(List.of("PLAYING 1"), sent(), "voices stay");
+        around.opener = () -> {
+            throw new IllegalStateException("no sound device");
+        };
+        speaker.plugged = false;
+        engine.step();
+        sent();
+        engine.asked(connection);
+        engine.step();
+        assertEquals(List.of("ENGINE false"), sent());
+        engine.welcomed(new Object());
+        engine.step();
+        assertEquals(List.of("ENGINE false"), sent(), "and a new session");
+        engine.asked(connection);
+        engine.step();
+        assertTrue(sent().isEmpty(), "not for a connection that's gone");
+    }
+
+    private List<VoiceOps.Op> levels(int n) {
+        return java.util.Collections.nCopies(n, new VoiceOps.Level(1, 1f, 0));
+    }
+
+    @Test
+    void aFloodStartsOverInsteadOfPilingUp() throws Exception {
+        Fake same = midSwitch();
+        for (int i = 0; i < 9; i++) engine.operations(levels(500), connection);
+        engine.step();
+        assertEquals(List.of("ENGINE false", "ENGINE true"), sent().stream().filter(s -> !s.equals("READY 3")).toList());
+        assertTrue(same.voices.getFirst().closed);
+        assertFalse(same.closed, "the device is fine");
+        prepared(voice(9, 0, 0));
+    }
+
+    @Test
+    void soundGoesOnWhileMuchIsWaitingAndAResetGoesFirst() throws Exception {
+        prepared(voice(1, 0, 0));
+        send(new VoiceOps.Start(1, around.server() + 100 * MS, 0));
+        pass(500);
+        Fake.Out out = speaker.voices.getFirst();
+        engine.operations(levels(VoiceEngine.MAX_WAITING - 1), connection);
+        engine.operations(List.of(new VoiceOps.Level(1, 0f, 0)), connection);
+        around.nanos += 100 * MS;
+        int before = out.blocks.size();
+        engine.step();
+        assertTrue(out.blocks.size() >= before + 4 && out.blocks.getLast()[0] > 0f, "filled with the last one still waiting");
+        engine.operations(List.of(new VoiceOps.Reset(), voice(2, 0, 0)), connection);
+        engine.step();
+        assertTrue(out.closed);
+        until("READY 2, sent after the reset", () -> {
+            engine.step();
+            return around.sent.contains("READY 2");
+        });
+    }
+
+    @Test
+    void theGameClosingClosesTheDevice() throws Exception {
+        engine.begin();
+        engine.end();
+        assertTrue(speaker.closed);
+        assertTrue(sent().isEmpty());
+    }
+
+    @Test
+    void aStopEndsWhatsQueuedToo() throws Exception {
+        prepared(voice(1, 0, 0));
+        send(new VoiceOps.Start(1, around.server() + 100 * MS, 0));
+        pass(500);
+        Fake.Out out = speaker.voices.getFirst();
+        send(new VoiceOps.Stop(1, around.server() + 20 * MS, 50));
+        pass(15);
+        assertEquals(1f, out.gain);
+        pass(30);
+        assertEquals(0.5f, out.gain, 0.01f);
+        send(new VoiceOps.Stop(1, around.server() + 500 * MS, 0));
+        pass(20);
+        assertEquals(0.1f, out.gain, 0.01f, "a later one changes nothing");
+        pass(5);
+        assertTrue(out.closed);
+
+        sent();
+        prepared(voice(2, 0, 0));
+        send(new VoiceOps.Start(2, around.server() + 100 * MS, 0));
+        pass(500);
+        send(new VoiceOps.Stop(2, 0, 0));
+        assertTrue(speaker.voices.get(1).closed, "at once");
+    }
+
+    @Test
+    void playingIsOnlySaidOnceItDoes() throws Exception {
+        speaker.mute = true;
+        prepared(voice(1, 0, 0));
+        send(new VoiceOps.Start(1, around.server() + 100 * MS, 0));
+        pass(550);
+        assertTrue(sent().isEmpty());
+        pass(100);
+        assertEquals(List.of("FAILED 1 " + VoiceOps.OTHER), sent());
+        assertTrue(speaker.voices.getFirst().closed);
+    }
+
+    @Test
+    void aVoiceTheDeviceRefusesFailsAloneAndOneItTakesTooLongOverIsLate() throws Exception {
+        prepared(voice(1, 0, 0));
+        send(new VoiceOps.Start(1, around.server() + 100 * MS, 0));
+        pass(200);
+        sent();
+        prepared(voice(2, 0, 0));
+        prepared(voice(3, 0, 0));
+        int[] given = {0};
+        speaker.onQueue = () -> {
+            if (speaker.voices.size() == 2 && given[0]++ == 0) throw new IllegalStateException("OpenAL error 40963: queue a block");
+        };
+        send(new VoiceOps.Start(2, around.server() + 100 * MS, 0));
+        assertEquals(List.of("FAILED 2 " + VoiceOps.OTHER), sent());
+        speaker.onQueue = () -> {
+            if (speaker.voices.size() == 3) around.nanos += 20 * MS;
+        };
+        send(new VoiceOps.Start(3, around.server() + 100 * MS, 0));
+        assertEquals(List.of("FAILED 3 " + VoiceOps.LATE), sent());
+        assertEquals(-1, speaker.voices.get(2).start);
+        assertFalse(speaker.voices.getFirst().closed, "the first plays on");
     }
 
     @Test
@@ -347,6 +546,7 @@ class VoiceEngineTest {
         engine.operations(List.of(voice(2, 0, 0)), connection);
         pass(50);
         assertTrue(sent().isEmpty(), "operations from a connection that's gone");
+        assertTrue(speaker.closed, "no server to play for");
         Object next = new Object();
         engine.welcomed(next);
         engine.step();
@@ -357,45 +557,20 @@ class VoiceEngineTest {
     }
 
     @Test
-    void aStuckEngineDoesntHoldMinecraftUpAndIsDoneForGood() throws Exception {
-        engine.begin();
-        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
-        Fake stuck = speaker;
-        engine.deviceOpened(() -> {
-            try {
-                release.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            return stuck;
-        });
-        long from = System.nanoTime();
-        engine.deviceClosing();
-        long took = (System.nanoTime() - from) / MS;
-        assertTrue(took < VoiceEngine.CLOSE_MILLIS + 500, took + " ms");
-        assertEquals("ENGINE false", around.sent.getLast());
-        sent();
-        release.countDown();
-        engine.deviceOpened(Fake::new);
-        engine.welcomed(new Object());
-        Thread.sleep(200);
-        assertTrue(sent().isEmpty(), "never ready again");
-    }
-
-    @Test
     void aBrokenDeviceGoesBackToVoiceChat() throws Exception {
         prepared(voice(1, 0, 0));
         Fake broken = speaker;
         broken.fails = true;
+        around.opener = () -> {
+            throw new IllegalStateException("no scheduled starts in this OpenAL");
+        };
         engine.step();
         assertEquals(List.of("ENGINE false"), sent());
         assertTrue(broken.closed);
-        engine.deviceOpened(() -> {
-            throw new IllegalStateException("no scheduled starts in this OpenAL");
-        });
-        engine.step();
-        assertEquals(List.of("ENGINE false"), sent());
-        open();
+        pass(1100);
+        assertTrue(sent().isEmpty(), "said once");
+        around.opener = () -> speaker = new Fake();
+        pass(2100);
         assertEquals(List.of("ENGINE true"), sent());
     }
 
@@ -494,7 +669,7 @@ class VoiceEngineTest {
     }
 
     @Test
-    void anEntityIsHeardWhereItIsAndNotAtAllWhileItsUnknown() throws Exception {
+    void anEntityIsHeardWhereItLastWasAndNotAtAllBeforeItsSeen() throws Exception {
         VoiceOps.Play p = voice(1, 0, 0);
         VoiceOps.Place on = new VoiceOps.Place(VoiceOps.Place.Kind.ENTITY, 0, 0, 0, 12, 48f);
         prepared(new VoiceOps.Play(1, p.hash(), p.anchorNanos(), 0, p.length(), 0, p.rate(), 1f, "music", 1f, on));
@@ -508,6 +683,9 @@ class VoiceEngineTest {
         engine.entityAt(12, new double[] {12, 64, 10});
         pass(25);
         assertEquals(11, out.at[0], 0.01, "half way between two ticks");
+        assertTrue(out.blocks.getLast()[0] > 0f);
+        pass(1000); // not loaded any more: no word of it
+        assertEquals(12, out.at[0], 0.01, "where it last was");
         assertTrue(out.blocks.getLast()[0] > 0f);
         send(new VoiceOps.Move(1, VoiceOps.Place.FLAT));
         assertTrue(engine.watched().isEmpty());

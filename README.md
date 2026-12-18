@@ -38,10 +38,11 @@ What it does:
   a start over 30 s after it arrived or more than the longest track ago is turned down.
 - Voices (`VOICES`): plays a server's songs and effects from their cached files instead of as voice chat, where and as
   loud as voice chat would: at a point, on an entity (on its loaded position) or flat, with the server's fades, and
-  with your voice chat volume for the voice's slider. It uses an OpenAL context of its own on the sound device
-  Minecraft has open, scheduled on the device's clock, and decodes while it plays (2 s ahead), so a song takes no more
-  memory than an effect. At most 32 at once. While the engine can't play (no voice chat installed, the sound device
-  restarting, an OpenAL without what it needs) it tells the server, which goes back to voice chat.
+  with your voice chat volume for the voice's slider. It opens the sound device voice chat
+  plays on, apart from Minecraft's and voice chat's own, while you're on such a server, and follows your choice of
+  device within a second. A song's file is decoded a little ahead as it plays, so it takes no more memory than an
+  effect. At most 32 at once. While the engine can't play (no voice chat installed, no sound device, an OpenAL without
+  what it needs) it tells the server, which goes back to voice chat, and it tries the device again in a while.
 - Karaoke: says `STARTED` once the track is audible (the server mutes your normal voice then), and `FAILED` with a
   reason at most once: before `STARTED`, or after it if playing stops other than at the track's end (voice chat
   turned off, an error), so the server unmutes. A play that ends before its first frame, or on its own before its
@@ -74,10 +75,8 @@ Java 25:
 
 The jar is `build/libs/sneakysoundclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
 (`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't obfuscated, so the same classes work on each; compiling
-against a newer version gives byte-identical classes. The mod's one mixin looks on as Minecraft opens and closes its
-sound device (`Library.init` and `Library.cleanup`). If a version changes those, the mod still runs, says "This version
-of Minecraft's sound isn't known" in the log, and voices stay on voice chat. Check a new version the same way, and that
-log line, before widening the range, for example:
+against a newer version gives byte-identical classes. The mod has no mixins. Check a new version the same way before
+widening the range, for example:
 
 ```
 ./gradlew build -Pminecraft_version=26.4 -Pfabric_api_version=0.169.2+26.4

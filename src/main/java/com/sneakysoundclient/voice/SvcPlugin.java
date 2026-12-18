@@ -19,6 +19,9 @@ public final class SvcPlugin implements VoicechatPlugin {
 
     public static final String CATEGORY = "sendsound";
 
+    /** Voice chat's output buffer unless the player changes it, in 20 ms packets. */
+    private static final int USUAL_BUFFER = 5;
+
     /** Voice chat's own connection, from its connection events: while it's down, frames played are dropped. */
     private static volatile boolean connected;
 
@@ -79,6 +82,16 @@ public final class SvcPlugin implements VoicechatPlugin {
                 if (notReady() != null) return 0f;
                 double overall = api.getClientConfig().getDouble("voice_chat_volume", 1.0);
                 return (float) (overall * api.getVolumeConfig().getCategoryVolume(slider));
+            }
+
+            @Override
+            public String device() {
+                return api.getClientConfig().getString("speaker", null);
+            }
+
+            @Override
+            public long laterThanUsualNanos() {
+                return (api.getClientConfig().getInt("output_buffer_size", USUAL_BUFFER) - USUAL_BUFFER) * 20_000_000L;
             }
         });
     }

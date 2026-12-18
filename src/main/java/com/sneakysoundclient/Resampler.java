@@ -37,6 +37,11 @@ final class Resampler {
     private long outCount;
 
     Resampler(int inRate, int outRate) {
+        this(inRate, outRate, () -> { });
+    }
+
+    /** {@code check} is called as its tables are made, which takes a moment for odd rates: it can throw to stop that. */
+    Resampler(int inRate, int outRate, Runnable check) {
         if (inRate <= 0 || outRate <= 0 || inRate > MAX_RATE || outRate > MAX_RATE) {
             throw new IllegalArgumentException("sample rates must be 1 to " + MAX_RATE);
         }
@@ -50,7 +55,17 @@ final class Resampler {
         phases = up <= MAX_PHASES ? (int) up : MAX_PHASES;
         exact = phases == up;
         table = new float[phases + 1][];
-        for (int p = 0; p <= phases; p++) table[p] = row((double) p / phases);
+        for (int p = 0; p <= phases; p++) {
+            check.run();
+            table[p] = row((double) p / phases);
+        }
+    }
+
+    /** About what one takes, in bytes, nearly all of it tables: 3 MB for an odd rate. */
+    static long bytes(int inRate, int outRate) {
+        long up = outRate / gcd(inRate, outRate);
+        long half = (long) Math.ceil(ZERO_CROSSINGS / (PASS * Math.min(1.0, (double) outRate / inRate)));
+        return (Math.min(up, MAX_PHASES) + 1) * (2 * half * Float.BYTES + 24) + 32_768;
     }
 
     private float[] row(double fraction) {

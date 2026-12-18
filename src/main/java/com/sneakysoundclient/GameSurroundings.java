@@ -11,18 +11,47 @@ import java.nio.file.Path;
 /** The game and voice chat, for the {@link VoiceEngine}. */
 final class GameSurroundings implements VoiceEngine.Surroundings {
 
-    /** Every client tick, on the client thread: where the entities are that voices play on. */
+    private static final long LOOK_NANOS = 1_000_000_000L;
+    private long laterAt;
+    private long later;
+
+    /**
+     * Every client tick, on the client thread: where the entities are that voices play on. One that isn't loaded any
+     * more keeps its last place: the server says where it goes from there.
+     */
     static void tick(VoiceEngine engine) {
         var level = Minecraft.getInstance().level;
+        if (level == null) return;
         for (int id : engine.watched()) {
-            Entity entity = level == null ? null : level.getEntity(id);
-            engine.entityAt(id, entity == null ? null : new double[] {entity.getX(), entity.getEyeY(), entity.getZ()});
+            Entity entity = level.getEntity(id);
+            if (entity != null) engine.entityAt(id, new double[] {entity.getX(), entity.getEyeY(), entity.getZ()});
         }
     }
 
+    /** The server times the change from voice chat for its usual buffer: a player with another one hears it that much later. */
     @Override
     public Long serverOffset() {
-        return SneakySoundClient.CLOCK.isSynced() ? SneakySoundClient.CLOCK.offset() : null;
+        if (!SneakySoundClient.CLOCK.isSynced()) return null;
+        long now = nanoTime();
+        if (laterAt == 0 || now - laterAt > LOOK_NANOS) {
+            VoiceOutput output = VoiceOutput.get();
+            later = output == null ? 0 : output.laterThanUsualNanos();
+            laterAt = now;
+        }
+        return SneakySoundClient.CLOCK.offset() - later;
+    }
+
+    @Override
+    public String device() {
+        VoiceOutput output = VoiceOutput.get();
+        if (output == null) return null;
+        String theirs = output.device();
+        return theirs != null ? theirs : Minecraft.getInstance().options.soundDevice().get();
+    }
+
+    @Override
+    public Speaker open(String device) {
+        return AlSpeaker.open(device);
     }
 
     @Override
