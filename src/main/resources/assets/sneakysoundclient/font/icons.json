@@ -1,0 +1,5 @@
+{
+  "providers": [
+    { "type": "bitmap", "file": "sneakysoundclient:font/icons.png", "height": 12, "ascent": 9, "chars": ["sm"] }
+  ]
+}

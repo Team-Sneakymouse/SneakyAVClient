@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -43,6 +44,25 @@ public final class MusicFolders {
 
     public boolean isEmpty() {
         return folders.isEmpty();
+    }
+
+    /** Whether a file is in one of the folders. */
+    boolean covers(Path file) {
+        return folders.stream().anyMatch(file::startsWith);
+    }
+
+    /** As {@link #covers}, by where both really are: a folder may be listed by another name or through a link. */
+    boolean reaches(Path file) {
+        Path real = real(file);
+        return folders.stream().anyMatch(folder -> real.startsWith(real(folder)));
+    }
+
+    private static Path real(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            return path.toAbsolutePath().normalize();
+        }
     }
 
     /**
@@ -99,6 +119,7 @@ public final class MusicFolders {
     }
 
     static boolean isAudio(Path file) {
+        if (file.getFileName() == null) return false; // a drive's root, listed as a folder
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         return name.endsWith(".ogg") || name.endsWith(".oga") || name.endsWith(".wav");
     }
@@ -114,6 +135,34 @@ public final class MusicFolders {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * A path cut at the start until it {@code fits}, so the folder's own name shows: whole names while that works, else
+     * as much of the end as there is room for.
+     */
+    static String shortened(String path, String separator, Predicate<String> fits) {
+        if (fits.test(path)) return path;
+        for (int at = path.indexOf(separator, 1); at >= 0; at = path.indexOf(separator, at + 1)) {
+            String cut = "..." + path.substring(at);
+            if (fits.test(cut)) return cut;
+        }
+        int from = 0;
+        while (from < path.length() && !fits.test("..." + path.substring(from))) from = path.offsetByCodePoints(from, 1);
+        return "..." + path.substring(from);
+    }
+
+    /** The list file's lines with {@code folder} added, unless it's listed; everything else stays. */
+    static List<String> with(List<String> lines, Path folder) {
+        if (parse(lines).contains(folder)) return lines;
+        List<String> next = new ArrayList<>(lines);
+        next.add(folder.toString());
+        return next;
+    }
+
+    /** The list file's lines without those naming {@code folder}; comments stay. */
+    static List<String> without(List<String> lines, Path folder) {
+        return lines.stream().filter(line -> !parse(List.of(line)).contains(folder)).toList();
     }
 
     /** Folders from a list file: one per line, # starts a comment, blank lines skipped. */
