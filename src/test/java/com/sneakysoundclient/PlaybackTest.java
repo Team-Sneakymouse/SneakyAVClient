@@ -242,6 +242,25 @@ class PlaybackTest {
     }
 
     @Test
+    void runningOutOfTimeSaysFailedEvenThoughItStopsItself() throws Exception {
+        List<BooleanSupplier> pending = new CopyOnWriteArrayList<>();
+        Playback.send = (connection, bytes, still) -> pending.add(still); // held, like the client thread's queue
+        long now = System.nanoTime();
+        // the file never comes: out of time in a fifth of a second
+        Playback.start(9L, "ab".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        assertTrue(until(() -> !pending.isEmpty() && Playback.active() == 0, 2 * SECOND));
+        assertTrue(pending.get(0).getAsBoolean(), "its own stop doesn't hold back the FAILED");
+
+        // stopped by the server while it waited: nothing goes, then or at its deadline
+        pending.clear();
+        now = System.nanoTime();
+        Playback.start(10L, "cd".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        Playback.stop(10L);
+        Thread.sleep(400);
+        assertTrue(pending.stream().noneMatch(BooleanSupplier::getAsBoolean), "STOP: no FAILED");
+    }
+
+    @Test
     void karaokeWithVoiceChatTurnedOffSaysFailedNotStarted() throws Exception {
         // found on a real 26.2 client: SVC disabled (not set up) took the frames, played silence, and STARTED went
         List<short[]> frames = new CopyOnWriteArrayList<>();

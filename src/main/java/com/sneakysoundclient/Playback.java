@@ -87,6 +87,8 @@ public final class Playback implements Runnable {
     /** When the PLAY arrived (System.nanoTime()): the time to get ready and the horizon count from here. */
     private final long received;
     private volatile boolean stopped;
+    /** Stopped by the server (STOP, a new play with its id, or leaving): then its FAILED is no news to it. */
+    private volatile boolean stoppedByServer;
     /** Getting ready, ready (it plays), or out of time. */
     private final AtomicInteger state = new AtomicInteger(PREPARING);
     /** STARTED is queued for the server: it goes on the client thread, if the play is still current then. */
@@ -136,7 +138,7 @@ public final class Playback implements Runnable {
             return;
         }
         Playback old = ACTIVE.put(playId, playback);
-        if (old != null) old.stop();
+        if (old != null) old.stopByServer(); // replaced
         long left = receivedNanos + PREPARE_NANOS - System.nanoTime();
         playback.expiry = TIMER.schedule(playback::expire, Math.max(0, left), TimeUnit.NANOSECONDS);
         try {
@@ -150,12 +152,17 @@ public final class Playback implements Runnable {
 
     public static void stop(long playId) {
         Playback playback = ACTIVE.remove(playId);
-        if (playback != null) playback.stop();
+        if (playback != null) playback.stopByServer();
     }
 
     public static void stopAll() {
-        ACTIVE.values().forEach(Playback::stop);
+        ACTIVE.values().forEach(Playback::stopByServer);
         ACTIVE.clear();
+    }
+
+    private void stopByServer() {
+        stoppedByServer = true;
+        stop();
     }
 
     private void stop() {
@@ -209,7 +216,8 @@ public final class Playback implements Runnable {
     private void fail(String reason) {
         if (stopped || !failed.compareAndSet(false, true)) return;
         SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
-        if (karaoke) sendFailed(reason, () -> !stopped);
+        // queued now and sent on the client thread: a local stop right after (out of time) doesn't hold it back
+        if (karaoke) sendFailed(reason, () -> !stoppedByServer);
     }
 
     private void sendFailed(String reason, BooleanSupplier still) {
