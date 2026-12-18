@@ -156,6 +156,8 @@ public final class AudioDecoder {
                         if (r == 0) break;
                         pending = 0;
                         if (r < 0) continue; // a gap in the data: carry on from the next good packet
+                        // the page count above misses up to a page that started this packet: the packet itself too
+                        if (packet.bytes > MAX_PACKET_BYTES) throw new IOException("Vorbis packet too big");
                         if (block.synthesis(packet) == 0) dsp.synthesis_blockin(block);
                         int samples;
                         while ((samples = dsp.synthesis_pcmout(pcm, index)) > 0) {

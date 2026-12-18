@@ -154,4 +154,15 @@ class AudioDecoderTest {
         IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
         assertEquals("Vorbis packet too big", e.getMessage());
     }
+
+    @Test
+    void aPacketThatStartedOnAPageWithAnotherIsMeasuredWhole(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        // a page ends a small packet and starts the next: the pages after add up to under 1 MiB, the packet to 1.06 MiB
+        Path file = dir.resolve("undercount.ogg");
+        try (var in = new java.util.zip.GZIPInputStream(getClass().getResourceAsStream("/hostile-undercount.ogg.gz"))) {
+            java.nio.file.Files.copy(in, file);
+        }
+        IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
+        assertEquals("Vorbis packet too big", e.getMessage());
+    }
 }
