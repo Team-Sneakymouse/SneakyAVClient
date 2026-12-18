@@ -158,16 +158,15 @@ public final class FileCache {
             queuedOffers.decrementAndGet();
             if (generation != asked) return; // disconnected since
             if (have(safeHash, size, ext)) {
+                if (generation != asked) return; // disconnected while it was being checked
                 pin(safeHash, PROMISED_NANOS);
                 reply.send(connection, SneakySoundClient.HAVE, safeHash);
                 return;
             }
             expire();
+            // OFFERed again, on this connection too: the server sends it from the start, so this starts from empty.
+            // Kept, the old progress would skip the chunks resent as repeats, and those wouldn't keep it alive.
             Download old = downloads.get(safeHash);
-            if (old != null && old.connection == connection && old.size == size) {
-                reply.send(connection, SneakySoundClient.WANT, safeHash); // asked again: the server may start over
-                return;
-            }
             if (old != null) discard(old);
             if (downloads.size() >= MAX_DOWNLOADS) {
                 SneakySoundClient.LOGGER.warn("Already downloading {} files: {} not asked for", MAX_DOWNLOADS, safeHash);
@@ -175,7 +174,12 @@ public final class FileCache {
             }
             if (linked()) return;
             Download download = new Download(safeHash, size, ext, connection, asked);
-            downloads.put(safeHash, download);
+            // published only if no disconnect came while the files were hashed: checked in one step with
+            // clearPartials, before it takes room or evicts anything
+            synchronized (this) {
+                if (generation != asked) return;
+                downloads.put(safeHash, download);
+            }
             if (evict(null) > maxCacheBytes) { // room for it before it comes, or no download
                 SneakySoundClient.LOGGER.warn("No room in the cache for {} ({} bytes): not asked for", safeHash, size);
                 discard(download);

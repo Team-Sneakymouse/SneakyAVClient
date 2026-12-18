@@ -312,4 +312,55 @@ class FileCacheTest {
         assertEquals(null, cache.file(HASH));
         assertTrue(replies.stream().noneMatch(r -> r.startsWith("HAVE")));
     }
+
+    @Test
+    void aReOfferStartsTheDownloadOverSoASlowResendKeepsItAlive(@TempDir Path dir) throws Exception {
+        long idle = 300_000_000L;
+        FileCache cache = cache(dir, FileCache.DEFAULT_MAX_CACHE_BYTES, idle);
+        ask(cache, FILE, HASH, CONNECTION);
+        for (int i = 0; i < 4; i++) cache.chunk(HASH, i, 6, Arrays.copyOfRange(FILE, i * 500, (i + 1) * 500), CONNECTION);
+        cache.awaitIdle();
+        ask(cache, FILE, HASH, CONNECTION); // the server starts over
+        // resent slowly: each chunk inside the idle time, all of them well past it
+        for (int i = 0; i < 6; i++) {
+            Thread.sleep(150);
+            cache.chunk(HASH, i, 6, Arrays.copyOfRange(FILE, i * 500, (i + 1) * 500), CONNECTION);
+        }
+        cache.awaitIdle();
+        assertArrayEquals(FILE, Files.readAllBytes(cache.file(HASH)));
+        assertEquals("HAVE " + HASH + "@" + CONNECTION, replies.getLast());
+    }
+
+    @Test
+    void aDisconnectWhileTheFilesAreHashedAsksForNothingAndEvictsNothing(@TempDir Path dir) throws Exception {
+        byte[] other = Arrays.copyOf(FILE, FILE.length);
+        other[0]++;
+        Path kept = dir.resolve(sha256(other) + ".ogg");
+        Files.createDirectories(dir);
+        Files.write(kept, other); // in the cache, not pinned: room for the download would evict it
+        java.util.concurrent.CountDownLatch hashing = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch disconnected = new java.util.concurrent.CountDownLatch(1);
+        // the music folder walk stands in for slow hashing: it holds until the disconnect
+        MusicFolders folders = new MusicFolders(List.of(Files.createDirectories(dir.resolveSibling(dir.getFileName() + "-music"))), () -> {
+            hashing.countDown();
+            try {
+                disconnected.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return System.nanoTime();
+        });
+        FileCache cache = new FileCache(dir, folders, (connection, type, hash) ->
+                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), 4000, FileCache.IDLE_NANOS);
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        assertTrue(hashing.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        cache.clearPartials();
+        disconnected.countDown();
+        cache.awaitIdle();
+        assertEquals(List.of(), replies, "no WANT for the old connection");
+        assertTrue(Files.exists(kept), "nothing evicted for it");
+        send(cache, FILE, HASH, 1000, CONNECTION);
+        cache.awaitIdle();
+        assertEquals(null, cache.file(HASH), "no download to take chunks");
+    }
 }
