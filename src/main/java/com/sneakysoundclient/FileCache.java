@@ -170,8 +170,11 @@ public final class FileCache {
             Download old = downloads.get(safeHash);
             if (old != null) discard(old);
             if (downloads.size() >= MAX_DOWNLOADS) {
-                SneakySoundClient.LOGGER.warn("Already downloading {} files: {} not asked for", MAX_DOWNLOADS, safeHash);
-                return;
+                // the slots are full of downloads the server may have given up on: the one that has gone longest
+                // without a chunk makes room (it's asked for again if it's still wanted)
+                Download stalest = downloads.values().stream().min(Comparator.comparingLong(d -> d.active - System.nanoTime())).orElseThrow();
+                SneakySoundClient.LOGGER.info("Already downloading {} files: {} dropped for {}", MAX_DOWNLOADS, stalest.hash, safeHash);
+                discard(stalest);
             }
             if (linked()) return;
             Download download = new Download(safeHash, size, ext, connection, asked);

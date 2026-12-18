@@ -236,11 +236,15 @@ class FileCacheTest {
             byte[] other = Arrays.copyOf(FILE, 100 + i);
             ask(cache, other, sha256(other), CONNECTION);
         }
-        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
-        cache.awaitIdle();
-        assertEquals(FileCache.MAX_DOWNLOADS, replies.size(), "all slots taken");
-        Thread.sleep(100);
+        Thread.sleep(100); // all of them stopped getting chunks
         ask(cache, FILE, HASH, CONNECTION);
+        String[] gone = new String[FileCache.MAX_DOWNLOADS];
+        for (int i = 0; i < gone.length; i++) gone[i] = sha256(Arrays.copyOf(FILE, 100 + i));
+        for (String hash : gone) {
+            cache.chunk(hash, 0, 1, Arrays.copyOf(FILE, 100), CONNECTION); // too late: expired, not taken
+        }
+        cache.awaitIdle();
+        for (String hash : gone) assertEquals(null, cache.file(hash));
     }
 
 
@@ -362,5 +366,36 @@ class FileCacheTest {
         send(cache, FILE, HASH, 1000, CONNECTION);
         cache.awaitIdle();
         assertEquals(null, cache.file(HASH), "no download to take chunks");
+    }
+
+    @Test
+    void withEverySlotTakenANewOfferReplacesTheDownloadIdleLongest(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        byte[][] files = new byte[FileCache.MAX_DOWNLOADS + 1][];
+        String[] hashes = new String[files.length];
+        for (int i = 0; i < files.length; i++) {
+            files[i] = Arrays.copyOf(FILE, FILE.length);
+            files[i][0] = (byte) i;
+            hashes[i] = sha256(files[i]);
+        }
+        for (int i = 0; i < FileCache.MAX_DOWNLOADS; i++) {
+            ask(cache, files[i], hashes[i], CONNECTION);
+            Thread.sleep(5);
+        }
+        // all abandoned part way but download 0, which got a chunk last
+        for (int i = 1; i < FileCache.MAX_DOWNLOADS; i++) cache.chunk(hashes[i], 0, 3, Arrays.copyOfRange(files[i], 0, 1000), CONNECTION);
+        cache.awaitIdle();
+        Thread.sleep(5);
+        cache.chunk(hashes[0], 0, 3, Arrays.copyOfRange(files[0], 0, 1000), CONNECTION);
+        cache.awaitIdle();
+        ask(cache, files[FileCache.MAX_DOWNLOADS], hashes[FileCache.MAX_DOWNLOADS], CONNECTION); // asked for, not ignored
+        send(cache, files[FileCache.MAX_DOWNLOADS], hashes[FileCache.MAX_DOWNLOADS], 1000, CONNECTION);
+        // download 1 went quiet first: its slot went, the rest go on
+        for (int i = 0; i < FileCache.MAX_DOWNLOADS; i++) {
+            for (int c = 1; c < 3; c++) cache.chunk(hashes[i], c, 3, Arrays.copyOfRange(files[i], c * 1000, (c + 1) * 1000), CONNECTION);
+        }
+        cache.awaitIdle();
+        assertEquals(null, cache.file(hashes[1]), "the one idle longest was dropped");
+        for (int i : new int[] {0, 2, 3, FileCache.MAX_DOWNLOADS}) assertArrayEquals(files[i], Files.readAllBytes(cache.file(hashes[i])), "download " + i);
     }
 }
