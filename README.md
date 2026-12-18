@@ -14,7 +14,9 @@ What it does:
   doesn't already have. It takes chunks only for a file it asked for on that connection, up to the size offered (at
   most 256 MiB, 4 downloads at once; one that takes no new chunk for 30 s is dropped, checked every few seconds), writes
   them straight to a new temp file (never through a link) and keeps the cache under 1 GiB, downloads in progress
-  included, removing the files used longest ago. A download finished after a disconnect isn't kept. Only files it
+  included, removing the files used longest ago. If it can't look through the cache folder, it downloads nothing new
+  until a look works (it skips the look while it knows it's under the quota by what it stored itself). Partial
+  downloads are deleted when the game closes or the connection ends. A download finished after a disconnect isn't kept. Only files it
   made are ever removed, and not ones it just said `HAVE` for or is playing (held from when the play finds the file
   until it ends). Nothing is done in a cache folder that is a link, checked before each operation; that stops
   mistakes and other programs' links, not a local attacker who swaps the folder between check and use (one who can

@@ -466,16 +466,42 @@ class FileCacheTest {
 
     @Test
     void aCacheFolderThatCantBeListedTakesNoNewDownloads(@TempDir Path dir) throws Exception {
-        Path folder = Files.createDirectories(dir.resolve("cache"));
-        FileCache cache = cache(folder);
+        FileCache cache = cache(dir);
         cache.awaitIdle();
-        Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("-wx------"));
-        try {
-            cache.offer(HASH, FILE.length, "ogg", CONNECTION);
-            cache.awaitIdle();
-            assertTrue(replies.isEmpty(), "what's stored is unknown: no WANT " + replies);
-        } finally {
-            Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        cache.lister = folder -> {
+            throw new java.nio.file.AccessDeniedException(folder.toString());
+        };
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertTrue(replies.isEmpty(), "what's stored is unknown: no WANT " + replies);
+        cache.lister = Files::newDirectoryStream;
+        ask(cache, FILE, HASH, CONNECTION); // once a look works, it's asked for
+    }
+
+    @Test
+    void aLateChunkFromBeforeAReOfferIsSkippedUntilTheNewChunkZero(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+        cache.chunk(HASH, 1, 3, Arrays.copyOfRange(FILE, 1000, 2000), CONNECTION);
+        ask(cache, FILE, HASH, CONNECTION); // OFFERed again: it starts from empty
+        cache.chunk(HASH, 2, 3, Arrays.copyOfRange(FILE, 2000, 3000), CONNECTION); // the old transfer's last, late
+        send(cache, FILE, HASH, 1000, CONNECTION); // the new transfer, from 0
+        cache.awaitIdle();
+        assertArrayEquals(FILE, Files.readAllBytes(dir.resolve(HASH + ".ogg")));
+        assertEquals(List.of("WANT " + HASH + "@first", "WANT " + HASH + "@first", "HAVE " + HASH + "@first"), replies);
+    }
+
+    @Test
+    void closingDeletesPartialDownloadsBeforeItReturns(@TempDir Path dir) throws Exception {
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+        cache.awaitIdle();
+        assertTrue(Files.exists(dir.resolve(HASH + ".part")));
+        cache.close();
+        try (var files = Files.list(dir)) {
+            assertEquals(0, files.count(), "no half-written file left");
         }
     }
 }

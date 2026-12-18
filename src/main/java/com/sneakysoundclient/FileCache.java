@@ -304,6 +304,9 @@ public final class FileCache {
             d.written = 0;
             d.digest = newDigest();
         }
+        // waiting for chunk 0 (new, or started over): a later chunk is from the transfer before, still on its way when
+        // the file was OFFERed again; not a gap, skipped until this transfer's chunk 0 comes
+        if (d.next == 0 && index != 0) return;
         if (index < d.next) return; // a repeat: the server is sending it again
         if (index > d.next || d.written + data.length > d.size) {
             SneakySoundClient.LOGGER.warn("Download {} doesn't add up (chunk {} of {}): dropped", d.hash, index, count);
@@ -360,9 +363,39 @@ public final class FileCache {
         }
     }
 
-    /** Stops its thread (the game is closing, or a test is done with it); nothing more is stored or answered. */
+    /**
+     * The game is closing (or a test is done with it): downloads in progress are closed and their temp files deleted
+     * before this returns, then the thread stops; nothing more is stored or answered.
+     */
     public void close() {
+        List<Download> gone;
+        synchronized (this) {
+            generation++;
+            gone = new ArrayList<>(downloads.values());
+            downloads.clear();
+        }
+        // on the IO thread, behind writes already queued (they find their download gone and stop)
+        boolean done = false;
+        try {
+            io.submit(() -> gone.forEach(this::discard)).get(2, TimeUnit.SECONDS);
+            done = true;
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            done = true; // closed already
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
+            SneakySoundClient.LOGGER.warn("Could not close the cache's downloads in time: {}", e.toString());
+        }
         io.shutdownNow();
+        if (done) return;
+        // stuck: once the thread has stopped, here
+        try {
+            if (!io.awaitTermination(1, TimeUnit.SECONDS)) return; // left for the next start's tidy-up
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+        gone.forEach(this::discard);
     }
 
     /** Drops downloads in progress (a disconnect): a server sends what it was sending again when asked again. */
@@ -420,10 +453,20 @@ public final class FileCache {
         d.tmp = null;
     }
 
+    /** Opens the cache folder's listing. A seam for tests: a folder that can't be listed. */
+    interface Lister {
+        DirectoryStream<Path> open(Path dir) throws IOException;
+    }
+
+    volatile Lister lister = Files::newDirectoryStream;
+
     /**
      * Over the quota (downloads in progress counted at their offered size), the cached files used longest ago go:
      * only ours, never {@code keep} or a pinned one. A file that can't be deleted is skipped. Returns the total left,
-     * which pinned files can keep over the quota: then nothing more is downloaded until they can go.
+     * which pinned files can keep over the quota: then nothing more is downloaded until they can go. A look through
+     * the folder that fails returns more than any quota: nothing new is downloaded until one works. Known to be under
+     * the quota (by what this cache stored since its last look), it doesn't look; files changed in the folder by
+     * something else meanwhile aren't seen until the next look.
      */
     private long evict(Path keep) {
         // under the quota by what's known: no need to look through (and sort) the whole folder
@@ -433,7 +476,7 @@ public final class FileCache {
         long started = System.nanoTime();
         pinned.entrySet().removeIf(e -> e.getValue() - started <= 0); // expired pins go here, not only when looked up
         List<Path> files = new ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+        try (DirectoryStream<Path> stream = lister.open(dir)) {
             for (Path file : stream) {
                 if (!OWN.matcher(file.getFileName().toString()).matches() || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
                 files.add(file);
