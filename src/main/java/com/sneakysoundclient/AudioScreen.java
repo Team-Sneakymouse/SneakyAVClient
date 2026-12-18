@@ -216,21 +216,30 @@ final class AudioScreen extends Screen {
 
     /** A button for one of voice chat's screens. */
     private Button page(String label, VoiceChat voice, VoiceChat.Page page) {
-        Button button = button(label, () -> {
-            if (voice.screen(page, this) instanceof Screen screen) {
-                RETURN.opened();
-                minecraft.gui.setScreen(screen);
-            }
-        });
+        return opens(button(label, () -> open(voice, page)), voice, page);
+    }
+
+    private void open(VoiceChat voice, VoiceChat.Page page) {
+        if (voice.screen(page, this) instanceof Screen screen) {
+            RETURN.opened();
+            minecraft.gui.setScreen(screen);
+        }
+    }
+
+    private Button opens(Button button, VoiceChat voice, VoiceChat.Page page) {
         refresh.add(greyed(button, () -> voice == null ? NEEDS_VOICE_CHAT : voice.canOpen(page) ? null : UNSUPPORTED));
         return button;
     }
 
-    private Button device(String label, VoiceChat voice, VoiceChat.Page page) {
-        Button button = page(label, voice, page);
-        String name = voice == null ? null : page == VoiceChat.Page.SPEAKER ? voice.speaker() : voice.microphone();
-        if (name != null) button.setMessage(Component.literal(label + ": " + deviceName(name)));
-        return button;
+    /** The device in use, behind an icon of what it is, with both in words when pointed at. */
+    private Button device(String title, VoiceChat voice, VoiceChat.Page page) {
+        boolean speaker = page == VoiceChat.Page.SPEAKER;
+        String device = voice == null ? null : speaker ? voice.speaker() : voice.microphone();
+        String name = device == null ? null : deviceName(device);
+        Button button = new IconButton(speaker ? IconButton.SPEAKER : IconButton.MICROPHONE, title,
+            Component.literal(name == null ? title : name), () -> open(voice, page));
+        if (name != null) button.setTooltip(Tooltip.create(Component.literal(title + ": " + name)));
+        return opens(button, voice, page);
     }
 
     /** A sound device as Windows or the system calls it: OpenAL puts "OpenAL Soft on " before every one. */
