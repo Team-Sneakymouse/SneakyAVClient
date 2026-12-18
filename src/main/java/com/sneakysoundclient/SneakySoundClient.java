@@ -112,6 +112,7 @@ public final class SneakySoundClient implements ClientModInitializer {
         long now = System.nanoTime();
         if (welcomed && now - lastPongNanos > PONG_TIMEOUT_NANOS) {
             LOGGER.info("No PONG from the SneakySendSound server for {} s: saying HELLO again", PONG_TIMEOUT_NANOS / 1_000_000_000L);
+            VOICES_ENGINE.disconnected(); // nobody is left to stop them
             welcomed = false;
             helloTries = HELLO_TRIES;
             nextHelloNanos = 0;
