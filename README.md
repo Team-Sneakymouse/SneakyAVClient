@@ -1,6 +1,7 @@
 # SneakySoundClient
 
-Optional Fabric client mod (Minecraft 26.2, 26.3 and 26.4: one jar) for the SneakySendSound server plugin. Protocol:
+Optional Fabric client mod (Minecraft 26.2, 26.3 and 26.4: one jar) for the SneakySendSound server plugin, with an
+in-game audio menu. It replaces SneakyVoiceMixer: remove that mod (Fabric refuses to start with both). Protocol:
 [`SneakySendSound/docs/companion-protocol.md`](https://github.com/Team-Sneakymouse/SneakySendSound/blob/main/docs/companion-protocol.md) (channel
 `sneakysendsound:v1`, version 1).
 
@@ -64,11 +65,48 @@ Simple Voice Chat is optional: without it the mod still caches files, but playba
 Config: `config/sneakysoundclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
 
 Music folders: `config/sneakysoundclient-music-folders.txt`, one folder per line (created with instructions on first
-start). Before downloading a song, the mod looks there (and in subfolders) for a file with exactly the server's bytes:
+start; the Songs tab adds and removes folders at once). Before downloading a song, the mod looks there (and in subfolders) for a file with exactly the server's bytes:
 same size, same SHA-256. A match plays from where it is and is never downloaded or copied. Only files of the offered size
 are read, so a big library costs one folder walk, repeated at most once a minute when a song isn't found. The file must be
 the identical file the server has (for example, downloaded from the same place); the same song encoded differently won't
-match. The folders are never written to.
+match. The folders' contents are never written to.
+
+## Audio menu
+
+Opened by Simple Voice Chat's menu key (**V** unless you changed it); without voice chat it's the same key binding, so a
+change carries over. Nothing is rebound: without this mod voice chat behaves as before. Alt+V and Ctrl+Alt+V stay voice
+chat's (debug overlay, setup reset), as does V until its first-time setup is done. Its other keys are its own.
+
+- **Audio**: speaker and microphone, microphone and all sound on or off, voice chat's settings and menu (groups,
+  recording), and the game's key binds.
+- **Players**: every other player with a volume slider, searchable by account name or tab list name. Those in voice range
+  (the server's voice distance, or your voice chat group) come first. A talking player's name is green.
+- **Server sounds**: the volume sliders server plugins registered, plus "Everything else", in groups.
+- **Songs**: whether the server has the plugin and what plays its sounds, downloads in progress, deleting saved songs
+  (not ones in use or just promised to the server), the headphone delay, and your music folders. Folders are added with
+  the system's folder dialog on 26.2; 26.3 and later have none, so drag a folder onto the game window (that works on
+  26.2 too).
+
+On both volume tabs drag a slider to set it (it snaps to 100%, at most 400%), right-click it for 100%; the far left
+mutes. **Mute** silences a row and **Unmute** puts its old volume back, also after a restart. Click a header to fold it.
+A group has a volume on its header, and each slider in it is a share of that: music at 50% with Brickton at 50% plays
+Brickton at 25%.
+
+| Group | Sliders whose id is |
+|---|---|
+| Background music | `music` or `music_...` |
+| Vehicles | `vehicle_...` |
+| Paladins | `paladin_...` |
+| Environment | `env_...`, and `birds` |
+| Boom boxes and jukeboxes | `boom_boxes`, `jukeboxes` |
+| Other sounds | anything else; no group volume |
+
+The volumes are Simple Voice Chat's, so its own screen shows the same. Group volumes, shares and what muted rows go back
+to are in `config/sneakyvoicemixer.json` (SneakyVoiceMixer's file, so its volumes carry over). A grouped slider moved in
+voice chat's own screen keeps its new volume (in a muted group it is put back); at any other time this mod's values win.
+
+The menu reaches voice chat's screens and volumes through its internal classes (checked with 2.6.28; all of it in
+`voice/SvcReflection.java`). What another version doesn't have is greyed out; the rest works.
 
 ## Build
 
@@ -80,7 +118,9 @@ Java 25:
 
 The jar is `build/libs/sneakysoundclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
 (`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't obfuscated, so the same classes work on each; compiling
-against a newer version gives byte-identical classes. The mod has no mixins. Check a new version the same way before
+against a newer version gives byte-identical classes. What does differ between these versions is handled at run time:
+the drawing methods (`Canvas`), key and mouse button codes (looked up by name, never the constants) and the folder
+dialog. The mod has no mixins. Check a new version the same way before
 widening the range, for example:
 
 ```

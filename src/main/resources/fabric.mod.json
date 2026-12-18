@@ -19,5 +19,8 @@
 	},
 	"suggests": {
 		"voicechat": "*"
+	},
+	"breaks": {
+		"sneakyvoicemixer": "*"
 	}
 }

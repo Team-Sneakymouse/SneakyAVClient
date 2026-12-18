@@ -179,7 +179,7 @@ final class VoiceEngine {
     // the engine thread's from here on
     private Object connection;
     private Speaker speaker;
-    private String notReady = "no sound device yet";
+    private volatile String notReady = "no sound device yet";
     private boolean announced;
     private long saidAt;
     private boolean saidPing;
@@ -275,6 +275,11 @@ final class VoiceEngine {
             }
         }
         wake();
+    }
+
+    /** Null while voices can play here; otherwise why not. */
+    String notReady() {
+        return notReady;
     }
 
     /** Entities whose positions are wanted ({@link #entityAt}). */

@@ -1,5 +1,7 @@
 package com.sneakysoundclient;
 
+import com.sneakysoundclient.voice.SvcReflection;
+import com.sneakysoundclient.voice.VoiceChat;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -102,8 +104,17 @@ public final class SneakySoundClient implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             tickPing();
             GameSurroundings.tick(VOICES_ENGINE);
+            VoiceChat voice = VoiceChat.get();
+            if (voice != null && client.player != null) MixerVolumes.tick(voice.isOwnScreen(client.gui.screen()));
         });
+        if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());
+        AudioKey.register();
         VOICES_ENGINE.begin();
+    }
+
+    /** Whether this server has the plugin and has answered. */
+    static boolean connected() {
+        return welcomed && Minecraft.getInstance().getConnection() != null;
     }
 
     /**
