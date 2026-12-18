@@ -40,9 +40,22 @@ class FileCacheTest {
         return cache(dir, quota, FileCache.IDLE_NANOS);
     }
 
+    /** Every cache a test made, closed after it. */
+    private final List<FileCache> opened = new CopyOnWriteArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void closeCaches() {
+        opened.forEach(FileCache::close);
+    }
+
     private FileCache cache(Path dir, long quota, long idle) {
-        return new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) ->
-                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), quota, idle);
+        return open(new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) ->
+                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), quota, idle));
+    }
+
+    private FileCache open(FileCache cache) {
+        opened.add(cache);
+        return cache;
     }
 
     private static String sha256(byte[] data) {
@@ -354,8 +367,8 @@ class FileCacheTest {
             }
             return System.nanoTime();
         });
-        FileCache cache = new FileCache(dir, folders, (connection, type, hash) ->
-                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), 4000, FileCache.IDLE_NANOS);
+        FileCache cache = open(new FileCache(dir, folders, (connection, type, hash) ->
+                replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection), 4000, FileCache.IDLE_NANOS));
         cache.offer(HASH, FILE.length, "ogg", CONNECTION);
         assertTrue(hashing.await(5, java.util.concurrent.TimeUnit.SECONDS));
         cache.clearPartials();
@@ -423,7 +436,7 @@ class FileCacheTest {
             Path f = Files.write(dir.resolve(sha256(tiny) + ".ogg"), tiny);
             Files.setLastModifiedTime(f, FileTime.fromMillis(1000L * (i + 1)));
         }
-        FileCache cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> replies.add(h), 4000, FileCache.IDLE_NANOS, 1000);
+        FileCache cache = open(new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> replies.add(h), 4000, FileCache.IDLE_NANOS, 1000));
         cache.offer(HASH, FILE.length, "ogg", CONNECTION); // 3000 bytes, and five at 1000 each: 8000 over 4000
         cache.awaitIdle();
         long left;
@@ -449,5 +462,20 @@ class FileCacheTest {
         send(cache, second, sha256(second), 1000, CONNECTION);
         cache.awaitIdle();
         assertEquals(1, cache.scans, "known to be far under the quota: no look, no sort");
+    }
+
+    @Test
+    void aCacheFolderThatCantBeListedTakesNoNewDownloads(@TempDir Path dir) throws Exception {
+        Path folder = Files.createDirectories(dir.resolve("cache"));
+        FileCache cache = cache(folder);
+        cache.awaitIdle();
+        Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("-wx------"));
+        try {
+            cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+            cache.awaitIdle();
+            assertTrue(replies.isEmpty(), "what's stored is unknown: no WANT " + replies);
+        } finally {
+            Files.setPosixFilePermissions(folder, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
     }
 }

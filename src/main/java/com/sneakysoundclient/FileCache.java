@@ -141,7 +141,7 @@ public final class FileCache {
         this.reply = reply;
         this.maxCacheBytes = maxCacheBytes;
         this.idleNanos = idleNanos;
-        io.execute(this::removeTemps);
+        onIo(this::removeTemps);
         long every = Math.max(1_000_000L, Math.min(idleNanos / 2, 5_000_000_000L));
         io.scheduleWithFixedDelay(() -> {
             try {
@@ -169,7 +169,7 @@ public final class FileCache {
             return;
         }
         int asked = generation;
-        io.execute(() -> {
+        onIo(() -> {
             queuedOffers.decrementAndGet();
             if (generation != asked) return; // disconnected since
             if (have(safeHash, size, ext)) {
@@ -280,10 +280,10 @@ public final class FileCache {
             queuedBytes.addAndGet(-charge);
             SneakySoundClient.LOGGER.warn("Download {} is arriving faster than it can be written: dropped", download.hash);
             downloads.remove(download.hash, download);
-            io.execute(() -> discard(download));
+            onIo(() -> discard(download));
             return;
         }
-        io.execute(() -> {
+        onIo(() -> {
             try {
                 write(download, index, count, data);
             } catch (IOException e) {
@@ -351,6 +351,20 @@ public final class FileCache {
         evict(file);
     }
 
+    /** On the IO thread; nothing once {@link #close()}d. */
+    private void onIo(Runnable task) {
+        try {
+            io.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            // closed: the game is shutting down
+        }
+    }
+
+    /** Stops its thread (the game is closing, or a test is done with it); nothing more is stored or answered. */
+    public void close() {
+        io.shutdownNow();
+    }
+
     /** Drops downloads in progress (a disconnect): a server sends what it was sending again when asked again. */
     public void clearPartials() {
         List<Download> gone;
@@ -359,7 +373,7 @@ public final class FileCache {
             gone = new ArrayList<>(downloads.values());
             downloads.clear();
         }
-        io.execute(() -> gone.forEach(this::discard));
+        onIo(() -> gone.forEach(this::discard));
     }
 
     /**
@@ -426,9 +440,10 @@ public final class FileCache {
                 stored += charge(size(file));
             }
         } catch (IOException e) {
+            // what's stored is unknown: no room is taken for anything new until a look works
             SneakySoundClient.LOGGER.warn("Could not tidy the cache: {}", e.toString());
             knownStored = -1;
-            return stored + reserved();
+            return Long.MAX_VALUE;
         }
         scans++;
         files.sort(Comparator.comparing(FileCache::lastUsed));
