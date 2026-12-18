@@ -78,4 +78,26 @@ class MusicFoldersTest {
                 "\"D:\\Songs With Spaces\""));
         assertEquals(List.of(Path.of("C:\\Users\\me\\Music"), Path.of("D:\\Songs With Spaces")), folders);
     }
+
+    @Test
+    void addingAndRemovingFoldersKeepsTheComments() throws Exception {
+        Path list = Files.write(dir.resolve("folders.txt"), List.of("# my songs", "", "\"/music/a b\"", "/music/b"));
+        assertEquals(List.of(Path.of("/music/a b"), Path.of("/music/b"), Path.of("/music/c")),
+                Config.editFolders(list, lines -> MusicFolders.with(lines, Path.of("/music/c"))));
+        Config.editFolders(list, lines -> MusicFolders.with(lines, Path.of("/music/b")));
+        Config.editFolders(list, lines -> MusicFolders.without(lines, Path.of("/music/a b")));
+        assertEquals(List.of("# my songs", "", "/music/b", "/music/c"), Files.readAllLines(list));
+    }
+
+    @Test
+    void aSavedHeadphoneDelayKeepsTheRestOfTheFile() throws Exception {
+        Path file = Files.writeString(dir.resolve("mod.properties"), "other=1\nkaraoke-latency-ms=163\n");
+        Config.storeKaraokeLatency(file, 200);
+        java.util.Properties props = new java.util.Properties();
+        try (java.io.Reader reader = Files.newBufferedReader(file)) {
+            props.load(reader);
+        }
+        assertEquals("200", props.getProperty("karaoke-latency-ms"));
+        assertEquals("1", props.getProperty("other"));
+    }
 }

@@ -585,4 +585,51 @@ class FileCacheTest {
             assertEquals(0, files.count(), "no half-written file left");
         }
     }
+
+    @Test
+    void deletingSavedSongsKeepsPromisedOnesAndOthersFiles(@TempDir Path dir) throws Exception {
+        String wanted = "a".repeat(64), old = "b".repeat(64);
+        Files.write(dir.resolve(old + ".wav"), new byte[20]);
+        Files.write(dir.resolve("mine.ogg"), new byte[5]);
+        FileCache cache = cache(dir);
+        ask(cache, FILE, HASH, CONNECTION);
+        send(cache, FILE, HASH, 1000, CONNECTION); // HAVE has promised this one
+        cache.awaitIdle();
+        assertEquals(new FileCache.Usage(2, FILE.length + 20, FileCache.DEFAULT_MAX_CACHE_BYTES), cache.usage().get());
+        ask(cache, FILE, wanted, CONNECTION);
+        assertEquals(new FileCache.Downloads(1, 0, FILE.length), cache.downloads());
+
+        assertEquals(new FileCache.Cleared(1, 1), cache.clear().get());
+        assertTrue(Files.exists(dir.resolve(HASH + ".ogg")));
+        assertTrue(Files.exists(dir.resolve("mine.ogg")));
+        assertFalse(Files.exists(dir.resolve(old + ".wav")));
+    }
+
+    @Test
+    void aPlayingFileSurvivesDeletingSavedSongs(@TempDir Path dir) throws Exception {
+        Path music = Files.createDirectory(dir.resolve("music"));
+        Path cacheDir = Files.createDirectory(dir.resolve("cache"));
+        Files.write(cacheDir.resolve(HASH + ".ogg"), FILE);
+        FileCache cache = cache(cacheDir);
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        cache.close();
+        cache = cache(cacheDir); // HAVE's promise is over with it: only a play keeps a file now
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        cache.awaitIdle();
+        cache.hold(HASH);
+        assertEquals(new FileCache.Cleared(0, 1), cache.clear().get());
+
+        Path song = Files.write(music.resolve("song.ogg"), "a song of my own".getBytes());
+        String mine = MusicFolders.sha256(song);
+        cache.folders(new MusicFolders(List.of(music)));
+        cache.offer(mine, Files.size(song), "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertEquals("HAVE " + mine + "@first", replies.getLast());
+        assertEquals(song, cache.file(mine));
+        cache.folders(new MusicFolders(List.of()));
+        cache.awaitIdle();
+        assertEquals(null, cache.file(mine), "its folder is off the list");
+        assertTrue(Files.exists(song));
+    }
 }

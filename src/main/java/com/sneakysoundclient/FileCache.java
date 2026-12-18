@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -82,7 +83,7 @@ public final class FileCache {
         final int generation;
         int count = -1;
         int next;
-        long written;
+        volatile long written;
         MessageDigest digest;
         /** Its temp file and stream; guarded by the download, as {@link FileCache#close()} lets go of them on its own thread. */
         Path tmp;
@@ -102,7 +103,8 @@ public final class FileCache {
     }
 
     private final Path dir;
-    private final MusicFolders folders;
+    /** IO thread only, once made. */
+    private MusicFolders folders;
     private final Reply reply;
     private final long maxCacheBytes;
     private final long minCharge;
@@ -430,6 +432,108 @@ public final class FileCache {
         if (still(stored)) return stored.path;
         verified.remove(hash, stored);
         return null;
+    }
+
+    /** Downloads in progress: how many, and the bytes so far of their offered total. */
+    public record Downloads(int count, long done, long total) {
+    }
+
+    public Downloads downloads() {
+        int count = 0;
+        long done = 0, total = 0;
+        for (Download d : downloads.values()) {
+            count++;
+            done += d.written;
+            total += d.size;
+        }
+        return new Downloads(count, done, total);
+    }
+
+    /** The saved files: how many, their bytes, and the most they may take. */
+    public record Usage(int files, long bytes, long limit) {
+    }
+
+    /** Looks through the folder on the IO thread. Fails if it can't be read. */
+    public CompletableFuture<Usage> usage() {
+        return fromIo(() -> {
+            long bytes = 0;
+            List<Path> files = ownFiles();
+            for (Path file : files) bytes += size(file);
+            return new Usage(files.size(), bytes, maxCacheBytes);
+        });
+    }
+
+    /** What deleting the saved files did: {@code kept} are in use, promised to the server, or couldn't be removed. */
+    public record Cleared(int removed, int kept) {
+    }
+
+    /**
+     * Deletes the saved files, with eviction's guards: only ours, never one a play holds or HAVE promised. Downloads in
+     * progress and the music folders are left alone.
+     */
+    public CompletableFuture<Cleared> clear() {
+        return fromIo(() -> {
+            int removed = 0, kept = 0;
+            long now = System.nanoTime();
+            for (Path file : ownFiles()) {
+                String name = file.getFileName().toString();
+                String hash = name.substring(0, name.indexOf('.'));
+                synchronized (this) { // as in evict: no play takes hold of it between the check and the delete
+                    if (isPinned(hash, now) || held.containsKey(hash)) {
+                        kept++;
+                        continue;
+                    }
+                    try {
+                        Files.deleteIfExists(file);
+                    } catch (IOException e) {
+                        SneakySoundClient.LOGGER.warn("Could not remove {} from the cache: {}", name, e.toString());
+                        kept++;
+                        continue;
+                    }
+                    verified.values().removeIf(s -> s.path.equals(file));
+                    removed++;
+                }
+            }
+            knownStored = -1;
+            return new Cleared(removed, kept);
+        });
+    }
+
+    /** The files this cache made, none while the folder is a link or isn't there. On the IO thread. */
+    private List<Path> ownFiles() throws IOException {
+        List<Path> files = new ArrayList<>();
+        if (linked() || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return files;
+        try (DirectoryStream<Path> stream = lister.open(dir)) {
+            for (Path file : stream) {
+                if (OWN.matcher(file.getFileName().toString()).matches() && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) files.add(file);
+            }
+        }
+        return files;
+    }
+
+    /** New music folders, from now on: a song found in a folder that's gone isn't played from there any more. */
+    public void folders(MusicFolders next) {
+        onIo(() -> {
+            folders = next;
+            verified.values().removeIf(s -> !s.ours && !next.covers(s.path));
+        });
+    }
+
+    private interface IoWork<T> {
+        T run() throws IOException;
+    }
+
+    private <T> CompletableFuture<T> fromIo(IoWork<T> work) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        onIo(() -> {
+            try {
+                result.complete(work.run());
+            } catch (IOException | RuntimeException e) {
+                SneakySoundClient.LOGGER.warn("Could not look through the cache: {}", e.toString());
+                result.completeExceptionally(e);
+            }
+        });
+        return result;
     }
 
     /** Waits for the IO thread to finish what's queued now. For tests. */

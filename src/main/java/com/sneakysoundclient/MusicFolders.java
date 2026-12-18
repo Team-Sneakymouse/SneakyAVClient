@@ -45,6 +45,11 @@ public final class MusicFolders {
         return folders.isEmpty();
     }
 
+    /** Whether a file is in one of the folders. */
+    boolean covers(Path file) {
+        return folders.stream().anyMatch(file::startsWith);
+    }
+
     /**
      * A file in the folders with these exact bytes, or null. Walks the folders again if a minute has passed since the
      * last walk, so songs added while playing are found. Call from one thread (the cache's).
@@ -114,6 +119,19 @@ public final class MusicFolders {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** The list file's lines with {@code folder} added, unless it's listed; everything else stays. */
+    static List<String> with(List<String> lines, Path folder) {
+        if (parse(lines).contains(folder)) return lines;
+        List<String> next = new ArrayList<>(lines);
+        next.add(folder.toString());
+        return next;
+    }
+
+    /** The list file's lines without those naming {@code folder}; comments stay. */
+    static List<String> without(List<String> lines, Path folder) {
+        return lines.stream().filter(line -> !parse(List.of(line)).contains(folder)).toList();
     }
 
     /** Folders from a list file: one per line, # starts a comment, blank lines skipped. */
