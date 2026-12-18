@@ -20,12 +20,16 @@ What it does:
   mistakes and other programs' links, not a local attacker who swaps the folder between check and use (one who can
   already runs as you). A cached file counts only while it's still there at its size. `HAVE`,
   `WANT`, `VOCAL`, `STARTED` and `FAILED` go only to the server that the request or `PLAY` came from.
-- On `PLAY`, decodes the file (ogg via JOrbis, as vanilla does; wav via javax.sound; at most 10 minutes, 8-192 kHz,
+- On `PLAY`, decodes the file, chosen by its first bytes (`OggS`, or `RIFF`…`WAVE`) and never by its name: Ogg Vorbis
+  via JOrbis, as vanilla does; WAV read here, never through Java Sound, and only uncompressed PCM (format 1, or
+  EXTENSIBLE with the PCM subformat) at 8, 16 or 24 bits, at most 1024 chunks before the audio, a data length of 0
+  or 0xFFFFFFFF meaning to the end of the file; anything else is turned down. At most 10 minutes, 8-192 kHz,
   8 channels; an Ogg whose comment or setup header asks for more than it holds, or for codebooks or residue tables
   over a few tens of MB, is turned down before JOrbis reads it), streaming it through downmix and resampling into 48 kHz mono 16-bit, with 128 MiB for all decoded audio
   together. A file is decoded once however many plays want it at the same time, and a decode nobody waits for any
   more is cancelled. It plays it
-  through a client-local Simple Voice Chat static channel (volume category `sendsound`), timed by this client's own
+  through a client-local Simple Voice Chat static channel (volume category `sendsound`; one fixed channel per
+  playback slot, at most 4, reused by every play), timed by this client's own
   monotonic clock: the server clock is read once, to place the start, so later clock changes don't move the track.
   Late starts skip ahead. Plays share 4 threads; one whose file, clock or decoding isn't ready 30 s after the `PLAY`
   arrived gives up, even while it waits for a thread. A `PLAY` with a volume that isn't above 0, a negative start, or

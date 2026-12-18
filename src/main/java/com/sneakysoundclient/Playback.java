@@ -263,9 +263,9 @@ public final class Playback implements Runnable {
         return last != 0 && now - last <= AUDIBLE_NANOS && current();
     }
 
-    /** Sends a VOCAL (or another message) for this play: it goes only if the play is still current then. */
-    void sendWhileCurrent(byte[] message) {
-        send.send(connection, message, this::current);
+    /** Sends a VOCAL for this play: it goes only if the track is still audible when its turn comes. */
+    void sendWhileAudible(byte[] message) {
+        send.send(connection, message, () -> audible(System.nanoTime()));
     }
 
     /** Plays waiting or playing. For tests. */

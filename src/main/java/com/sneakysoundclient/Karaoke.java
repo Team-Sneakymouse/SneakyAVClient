@@ -29,7 +29,7 @@ public final class Karaoke {
             int len = encoder.encode(audio, 0, Playback.FRAME, OUT, 0, OUT.length);
             if (len <= 0) return;
             byte[] opus = java.util.Arrays.copyOf(OUT, len);
-            play.sendWhileCurrent(SneakySoundClient.bytes(SneakySoundClient.VOCAL, out -> {
+            play.sendWhileAudible(SneakySoundClient.bytes(SneakySoundClient.VOCAL, out -> {
                 out.writeLong(play.playId);
                 out.writeLong(trackSample);
                 out.writeShort(opus.length);

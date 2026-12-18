@@ -527,12 +527,13 @@ public final class AudioDecoder {
         int rate = 0;
         int bits = 0;
         int chunks = 0;
+        byte[] chunk = new byte[8];
         while (true) {
             // a real file has a handful; the server refuses past the same number
             if (++chunks > MAX_WAV_CHUNKS) throw new IOException("WAV file has more than " + MAX_WAV_CHUNKS + " chunks before its audio");
             if (chunks % 256 == 0) out.check();
             if (fileBytes - at < 8) throw new IOException("WAV file has no data chunk");
-            byte[] chunk = readFully(in, 8);
+            if (in.readNBytes(chunk, 0, 8) < 8) throw new IOException("WAV file ends early");
             at += 8;
             long size = u32(chunk, 4, 8);
             long left = fileBytes - at;
@@ -557,7 +558,9 @@ public final class AudioDecoder {
                 if (align != channels * bits / 8) throw new IOException("broken WAV format chunk");
             } else if (ascii(chunk, 0, "data")) {
                 if (bits == 0) throw new IOException("WAV data before its format");
-                readWavData(in, Math.min(size, left), channels, rate, bits, maxSeconds, out);
+                // 0 and 0xFFFFFFFF are what streaming writers leave: to the end of the file, as on the server (the
+                // length limit still holds)
+                readWavData(in, size == 0 ? left : Math.min(size, left), channels, rate, bits, maxSeconds, out);
                 return;
             } else {
                 // another chunk (LIST, fact, cue...): skipped, but never past the end of the file
