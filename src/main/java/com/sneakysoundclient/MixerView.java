@@ -122,11 +122,15 @@ final class MixerView {
 
     /** A player's row whose player has left: it keeps its place and does nothing. */
     private boolean gone(Row row) {
-        return row instanceof Entry entry && entry.player() != null
-                && voice.players().stream().noneMatch(account -> account.id().equals(entry.player()));
+        return row instanceof Entry entry && entry.player() != null && !present.contains(entry.player());
     }
 
-    private List<Row> build() {
+    private static Set<UUID> ids(List<VoiceChat.Account> accounts) {
+        return accounts.stream().map(VoiceChat.Account::id).collect(Collectors.toSet());
+    }
+
+    /** {@code accounts} are the players on the server, for the Players tab. */
+    private List<Row> build(List<VoiceChat.Account> accounts) {
         long now = System.nanoTime();
         if (!players) {
             List<MixerModel.Sound> sounds = voice.sounds();
@@ -136,7 +140,7 @@ final class MixerView {
         double range = voice.range();
         UUID ownGroup = voice.ownGroup();
         List<MixerModel.Person> people = new ArrayList<>();
-        for (VoiceChat.Account account : voice.players()) {
+        for (VoiceChat.Account account : accounts) {
             if (only() && !Meters.LIVE.heard(Meters.player(account.id()), now)) continue;
             boolean near = MixerModel.near(distance(account.id()), range, account.group(), ownGroup);
             people.add(new MixerModel.Person(account.id(), account.name(), character(account.id()), near));
@@ -158,9 +162,10 @@ final class MixerView {
     void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         // A row under the mouse's hand stays where it is: the list isn't rebuilt while one of its controls is pointed at
         // or dragged, unless the search or the toggle changed
+        List<VoiceChat.Account> accounts = players ? voice.players() : List.of();
+        present = ids(accounts);
         String wanted = only() + " " + filter;
-        if (!(only() && wanted.equals(built) && (dragging != null || onControls(mouseX, mouseY)))) rows = build();
-        if (players) present = voice.players().stream().map(VoiceChat.Account::id).collect(Collectors.toSet());
+        if (!(only() && wanted.equals(built) && (dragging != null || onControls(mouseX, mouseY)))) rows = build(accounts);
         built = wanted;
         scroll = Math.clamp(scroll, 0, maxScroll());
 
@@ -321,6 +326,7 @@ final class MixerView {
 
     boolean clicked(MouseButtonEvent event) {
         Row row = rowAt(event.x(), event.y());
+        if (players) present = ids(voice.players()); // someone may have left since the last frame
         if (gone(row)) return true;
         boolean slides = row instanceof Entry || (row instanceof Header header && header.mix() != null);
         if (slides && event.x() >= muteX() && event.x() < muteX() + MUTE) {

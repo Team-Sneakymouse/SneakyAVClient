@@ -125,7 +125,7 @@ final class VoiceEngine {
         long startFrame;
         long nextFrame;
         boolean saidPlaying;
-        /** What its blocks will be heard as, while it hasn't started: null once it has. */
+        /** What its blocks will be heard as, while it isn't playing yet: null once it is. */
         List<Heard> unstarted;
         boolean filled;
         /** Fades out what's with the speaker already: from frame {@link #outAt}, from how loud it was then. */
@@ -632,7 +632,6 @@ final class VoiceEngine {
             return false;
         }
         voice.out.start(start);
-        meterStarted(voice);
         return true;
     }
 
@@ -655,6 +654,7 @@ final class VoiceEngine {
         if (!voice.saidPlaying && now >= voice.startFrame) {
             if (voice.out.started()) {
                 voice.saidPlaying = true;
+                meterStarted(voice);
                 around.send(connection, VoiceOps.playing(voice.play.voice()));
             } else if (now - voice.startFrame > SILENT) {
                 fail(voice.play.voice(), VoiceOps.OTHER, "the sound device doesn't play it");
@@ -710,10 +710,11 @@ final class VoiceEngine {
         }
     }
 
-    /** The blocks queued before the start have nothing to be heard by until it has started. */
+    /** What was queued before it played is only reported once it does: one closed before that is never heard. */
     private void meterStarted(Voice voice) {
         List<Heard> held = voice.unstarted;
         voice.unstarted = null;
+        if (held == null) return;
         try {
             for (Heard level : held) around.heard(voice.play.slider(), level.peak(), level.atNanos());
         } catch (Throwable e) {

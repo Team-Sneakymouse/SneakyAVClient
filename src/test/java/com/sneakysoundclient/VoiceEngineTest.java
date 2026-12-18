@@ -322,7 +322,9 @@ class VoiceEngineTest {
         prepared(voice(2, 0, 0));
         send(new VoiceOps.Start(2, around.server() + 300 * MS, 0));
         pass(200);
-        assertFalse(around.heard.isEmpty(), "its first blocks, once started");
+        assertTrue(around.heard.isEmpty(), "with the speaker, not playing yet");
+        pass(200);
+        assertFalse(around.heard.isEmpty(), "its first blocks, once it plays");
         around.meterFails = true;
         pass(600);
         assertFalse(speaker.voices.getLast().closed, "a meter that fails stops nothing");
@@ -330,6 +332,7 @@ class VoiceEngineTest {
 
     @Test
     void aStopBeforeTheStartEndsItUnheard() throws Exception {
+        around.metering = true;
         prepared(voice(1, 0, 0));
         long at = around.server() + 300 * MS;
         send(new VoiceOps.Start(1, at, 0));
@@ -346,6 +349,7 @@ class VoiceEngineTest {
         pass(1000);
         assertTrue(sent().isEmpty());
         assertEquals(1, speaker.voices.size());
+        assertTrue(around.heard.isEmpty(), "nor does a slider light up for it: " + around.heard);
     }
 
     @Test
