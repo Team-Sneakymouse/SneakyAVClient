@@ -80,6 +80,7 @@ final class VoiceTesting {
         ByteBuffer in = ByteBuffer.wrap(engine);
         in.position(2);
         in.position(4 + in.getShort());
+        in.getInt();
         List<Integer> voices = new ArrayList<>();
         for (int n = in.get(); n > 0; n--) voices.add(in.getInt());
         if (in.hasRemaining()) throw new IllegalStateException(in.remaining() + " bytes left over");
@@ -93,6 +94,7 @@ final class VoiceTesting {
         volatile long nanos = 1_000_000_000L;
         boolean synced = true;
         float volume = 1f;
+        int ping = 50;
         final List<String> sent = new ArrayList<>();
         /** The voices each ENGINE named. */
         final List<List<Integer>> lists = new ArrayList<>();
@@ -118,6 +120,11 @@ final class VoiceTesting {
         @Override
         public Long serverOffset() {
             return synced ? OFFSET : null;
+        }
+
+        @Override
+        public int ping() {
+            return ping;
         }
 
         @Override

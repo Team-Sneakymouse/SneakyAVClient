@@ -117,7 +117,7 @@ class VoiceOpsTest {
         assertArrayEquals(new byte[] {7, 0, 0, 0, 9, 0}, VoiceOps.ready(9));
         assertArrayEquals(new byte[] {7, 0, 0, 0, 9, 1}, VoiceOps.playing(9));
         assertArrayEquals(new byte[] {7, 0, 0, 0, 9, 2, 2, 0, 1, 'x'}, VoiceOps.failed(9, VoiceOps.LATE, "x"));
-        assertArrayEquals(new byte[] {8, 1, 0, 0, 2, 0, 0, 1, 0, -1, -1, -1, -1}, VoiceOps.engine(true, "", java.util.List.of(256, -1)));
-        assertEquals(200 + 5, VoiceOps.engine(false, "y".repeat(999), java.util.List.of()).length);
+        assertArrayEquals(new byte[] {8, 1, 0, 0, 0, 0, 0, 48, 2, 0, 0, 1, 0, -1, -1, -1, -1}, VoiceOps.engine(true, "", 48, java.util.List.of(256, -1)));
+        assertEquals(200 + 9, VoiceOps.engine(false, "y".repeat(999), -1, java.util.List.of()).length);
     }
 }

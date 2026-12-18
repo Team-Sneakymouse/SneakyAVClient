@@ -44,6 +44,11 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
     }
 
     @Override
+    public int ping() {
+        return SneakySoundClient.CLOCK.pingMillis();
+    }
+
+    @Override
     public String device() {
         VoiceOutput output = VoiceOutput.get();
         if (output == null) return null;

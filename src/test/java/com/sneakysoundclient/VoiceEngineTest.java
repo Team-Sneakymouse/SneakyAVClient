@@ -248,6 +248,11 @@ class VoiceEngineTest {
         static final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
 
         @Override
+        public int ping() {
+            return around.ping();
+        }
+
+        @Override
         public String device() {
             return around.device();
         }
@@ -412,6 +417,19 @@ class VoiceEngineTest {
         around.lists.clear();
         pass(5000);
         assertTrue(around.lists.isEmpty(), "nothing to say while it can't play");
+    }
+
+    @Test
+    void theRoundTripIsSaidAsSoonAsItsKnown() throws Exception {
+        around.ping = -1;
+        engine.asked(connection);
+        engine.step();
+        around.lists.clear();
+        pass(500);
+        assertTrue(around.lists.isEmpty());
+        around.ping = 60;
+        pass(500);
+        assertEquals(1, around.lists.size());
     }
 
     @Test

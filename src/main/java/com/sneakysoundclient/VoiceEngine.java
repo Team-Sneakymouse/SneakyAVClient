@@ -71,6 +71,9 @@ final class VoiceEngine {
         /** Server time minus System.nanoTime(), or null while it isn't known. */
         Long serverOffset();
 
+        /** The round trip to the server in milliseconds, or -1 while it isn't known. */
+        int ping();
+
         /** The player's volume for a slider, with their overall one; 0 while they'd hear nothing over voice chat. */
         float volume(String slider);
 
@@ -181,6 +184,7 @@ final class VoiceEngine {
     private String notReady = "no sound device yet";
     private boolean announced;
     private long saidAt;
+    private boolean saidPing;
     /** The device that was asked for, when it was opened, and when its choice was last looked at. */
     private String device;
     private long openedAt;
@@ -333,11 +337,11 @@ final class VoiceEngine {
             }
             if (flooded && speaker != null) {
                 SneakySoundClient.LOGGER.warn("The server sent more for voices than can be done: starting over with them");
-                around.send(connection, VoiceOps.engine(false, "too much at once", List.of()));
+                around.send(connection, VoiceOps.engine(false, "too much at once", around.ping(), List.of()));
                 announce();
             }
             device();
-            if (!announced && (tell || speaker != null && around.nanoTime() - saidAt >= SAY_NANOS)) announce();
+            if (!announced && (tell || speaker != null && (around.nanoTime() - saidAt >= SAY_NANOS || !saidPing && around.ping() >= 0))) announce();
             for (VoiceOps.Op op : ops) apply(op);
             if (speaker == null) return;
             readClock();
@@ -418,7 +422,9 @@ final class VoiceEngine {
         if (connection == null) return;
         announced = true;
         saidAt = around.nanoTime();
-        around.send(connection, VoiceOps.engine(speaker != null, notReady == null ? "" : notReady, voices.keySet()));
+        int ping = around.ping();
+        saidPing = ping >= 0;
+        around.send(connection, VoiceOps.engine(speaker != null, notReady == null ? "" : notReady, ping, voices.keySet()));
     }
 
     private void dropAll() {

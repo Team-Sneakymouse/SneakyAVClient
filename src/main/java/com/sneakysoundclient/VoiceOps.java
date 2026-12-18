@@ -131,11 +131,12 @@ final class VoiceOps {
         });
     }
 
-    /** {@code voices}: the numbers of those it has, at most {@link VoiceEngine#MAX_VOICES}. */
-    static byte[] engine(boolean ready, String reason, Collection<Integer> voices) {
+    /** {@code pingMillis}: the round trip, or -1. {@code voices}: the numbers of those it has, at most {@link VoiceEngine#MAX_VOICES}. */
+    static byte[] engine(boolean ready, String reason, int pingMillis, Collection<Integer> voices) {
         return SneakySoundClient.bytes(SneakySoundClient.ENGINE, out -> {
             out.writeBoolean(ready);
             out.writeUTF(shortened(reason));
+            out.writeInt(pingMillis);
             out.writeByte(voices.size());
             for (int voice : voices) out.writeInt(voice);
         });
