@@ -39,6 +39,11 @@ public final class Clock {
         return synced;
     }
 
+    /** Server time minus ours, from the best sample so far. */
+    public long offset() {
+        return offset;
+    }
+
     /** Current server System.nanoTime(). */
     public long serverNow() {
         return System.nanoTime() + offset;

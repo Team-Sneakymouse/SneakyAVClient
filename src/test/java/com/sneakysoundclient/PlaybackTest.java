@@ -33,12 +33,16 @@ class PlaybackTest {
     private final List<String> sent = new CopyOnWriteArrayList<>();
 
     @TempDir Path dir;
+    /** The client thread the test sender stands in for. */
+    private java.util.concurrent.ExecutorService client;
 
     @BeforeEach
     void setUp() {
         VoiceOutput.set(() -> frame -> { });
         SneakySoundClient.cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> { });
-        Playback.send = (connection, bytes, still) -> {
+        // as the game's client thread: later, in order, and the condition is asked only then
+        client = java.util.concurrent.Executors.newSingleThreadExecutor();
+        Playback.send = (connection, bytes, still) -> client.execute(() -> {
             if (!still.getAsBoolean()) return;
             try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
                 int type = in.readUnsignedByte();
@@ -47,7 +51,7 @@ class PlaybackTest {
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
-        };
+        });
         long now = System.nanoTime();
         SneakySoundClient.CLOCK.onPong(now, now, now); // server time = ours
     }
@@ -61,6 +65,7 @@ class PlaybackTest {
         VoiceOutput.set(null);
         SneakySoundClient.CLOCK.reset();
         Playback.send = SneakySoundClient::sendOn;
+        client.shutdownNow();
     }
 
     private static boolean until(BooleanSupplier done, long nanos) throws InterruptedException {
@@ -258,6 +263,49 @@ class PlaybackTest {
         Playback.stop(10L);
         Thread.sleep(400);
         assertTrue(pending.stream().noneMatch(BooleanSupplier::getAsBoolean), "STOP: no FAILED");
+    }
+
+    @Test
+    void aFailedStillQueuedWhenTheServerEndsThePlayStaysBack() throws Exception {
+        List<Runnable> queued = new CopyOnWriteArrayList<>();
+        Playback.send = (connection, bytes, still) -> queued.add(() -> { // held: the client thread is busy
+            if (still.getAsBoolean()) sent.add((bytes[0] == SneakySoundClient.STARTED ? "STARTED " : "FAILED ") + java.nio.ByteBuffer.wrap(bytes, 1, 8).getLong());
+        });
+        long now = System.nanoTime();
+        // out of time: FAILED queued, and the play leaves ACTIVE
+        Playback.start(9L, "ab".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        assertTrue(until(() -> queued.size() == 1 && Playback.active() == 0, 2 * SECOND));
+        Playback.stop(9L); // the server's STOP, after the play was gone
+        queued.forEach(Runnable::run);
+        assertEquals(List.of(), sent, "STOP came first: no FAILED");
+
+        // the same with a new PLAY of the same id: the old FAILED stays back, the new play's goes
+        queued.clear();
+        now = System.nanoTime();
+        Playback.start(10L, "cd".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        assertTrue(until(() -> queued.size() == 1 && Playback.active() == 0, 2 * SECOND));
+        now = System.nanoTime();
+        Playback.start(10L, "cd".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        assertTrue(until(() -> queued.size() == 2 && Playback.active() == 0, 2 * SECOND));
+        queued.forEach(Runnable::run);
+        assertEquals(List.of("FAILED 10"), sent, "only the new play's");
+    }
+
+    @Test
+    void theStartIsPlacedWithTheClockAsItWasWhenPlayCame(@TempDir Path elsewhere) throws Exception {
+        String tone = cached(null);
+        FileCache full = SneakySoundClient.cache;
+        SneakySoundClient.cache = new FileCache(elsewhere, new MusicFolders(List.of()), (c, t, h) -> { }); // not here yet
+        long now = System.nanoTime();
+        Playback.start(11L, tone, now + SECOND / 2, 0L, 1f, true, "connection", now); // the server's clock is ours
+        Thread.sleep(100); // waiting for the file
+        // a new sample says the server is 100 s behind: placed by it, the start would be far ahead and fail
+        SneakySoundClient.CLOCK.reset();
+        long t = System.nanoTime();
+        SneakySoundClient.CLOCK.onPong(t, t - 100 * SECOND, t);
+        SneakySoundClient.cache = full; // the file arrives
+        assertTrue(until(() -> !sent.isEmpty(), 3 * SECOND), sent.toString());
+        assertEquals("STARTED 11", sent.get(0), "placed by the clock at PLAY");
     }
 
     @Test

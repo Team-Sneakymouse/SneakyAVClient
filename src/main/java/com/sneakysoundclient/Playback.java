@@ -89,6 +89,38 @@ public final class Playback implements Runnable {
     private volatile boolean stopped;
     /** Stopped by the server (STOP, a new play with its id, or leaving): then its FAILED is no news to it. */
     private volatile boolean stoppedByServer;
+    /** In the order plays were made: what [ENDED_BY_SERVER] compares with. */
+    private final long seq;
+    /** The clock's offset when the PLAY came, if it had one: where the start is on our clock, whatever comes after. */
+    private final Long offsetAtPlay;
+
+    private static final java.util.concurrent.atomic.AtomicLong SEQ = new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * The last plays the server ended by id, after a play left [ACTIVE] too: a STOP ends every play with its id made
+     * before it, a PLAY every one before itself. A FAILED queued for one of them is no news to the server and stays back.
+     */
+    private static final java.util.Map<Long, Long> ENDED_BY_SERVER = new java.util.LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(java.util.Map.Entry<Long, Long> eldest) {
+            return size() > 16;
+        }
+    };
+
+    private static void endedByServer(long playId, long before) {
+        synchronized (ENDED_BY_SERVER) {
+            ENDED_BY_SERVER.remove(playId); // to the newest end
+            ENDED_BY_SERVER.put(playId, before);
+        }
+    }
+
+    /** Whether the server ended this play: stopped it while running, or since, by its id. */
+    private boolean endedByServer() {
+        if (stoppedByServer) return true;
+        synchronized (ENDED_BY_SERVER) {
+            Long before = ENDED_BY_SERVER.get(playId);
+            return before != null && seq < before;
+        }
+    }
     /** Getting ready, ready (it plays), or out of time. */
     private final AtomicInteger state = new AtomicInteger(PREPARING);
     /** STARTED is queued for the server: it goes on the client thread, if the play is still current then. */
@@ -116,6 +148,9 @@ public final class Playback implements Runnable {
         this.karaoke = karaoke;
         this.connection = connection;
         this.received = received;
+        this.seq = SEQ.incrementAndGet();
+        Clock clock = SneakySoundClient.CLOCK;
+        this.offsetAtPlay = clock.isSynced() ? clock.offset() : null;
     }
 
     private static Thread daemon(Runnable r, String name) {
@@ -137,6 +172,7 @@ public final class Playback implements Runnable {
             playback.fail(wrong);
             return;
         }
+        endedByServer(playId, playback.seq); // every earlier play with this id, running or not
         Playback old = ACTIVE.put(playId, playback);
         if (old != null) old.stopByServer(); // replaced
         long left = receivedNanos + PREPARE_NANOS - System.nanoTime();
@@ -151,6 +187,7 @@ public final class Playback implements Runnable {
     }
 
     public static void stop(long playId) {
+        endedByServer(playId, SEQ.get() + 1); // every play with this id so far, running or not
         Playback playback = ACTIVE.remove(playId);
         if (playback != null) playback.stopByServer();
     }
@@ -217,7 +254,7 @@ public final class Playback implements Runnable {
         if (stopped || !failed.compareAndSet(false, true)) return;
         SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
         // queued now and sent on the client thread: a local stop right after (out of time) doesn't hold it back
-        if (karaoke) sendFailed(reason, () -> !stoppedByServer);
+        if (karaoke) sendFailed(reason, () -> !endedByServer());
     }
 
     private void sendFailed(String reason, BooleanSupplier still) {
@@ -237,7 +274,7 @@ public final class Playback implements Runnable {
         if (!startedQueued.get()) {
             fail("the track ended before it played");
         } else if (failed.compareAndSet(false, true)) {
-            sendFailed("the track ended before it started", () -> !stopped && !startedSent);
+            sendFailed("the track ended before it started", () -> !stopped && !endedByServer() && !startedSent);
         }
     }
 
@@ -271,8 +308,10 @@ public final class Playback implements Runnable {
             }
             try {
                 // the only use of the server clock: where the start is on ours
-                long ahead = Math.subtractExact(startServerNanos, clock.serverNow());
+                // anchored with the offset the PLAY came with: a sample since (after a wait for the file) doesn't move it
                 long now = System.nanoTime();
+                long offset = offsetAtPlay != null ? offsetAtPlay : clock.offset();
+                long ahead = Math.subtractExact(startServerNanos, Math.addExact(now, offset));
                 if (ahead > HORIZON_NANOS - (now - received)) {
                     fail("it starts too far ahead");
                     return;
