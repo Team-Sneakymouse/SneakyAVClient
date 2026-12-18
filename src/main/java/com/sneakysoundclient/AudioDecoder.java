@@ -108,8 +108,8 @@ public final class AudioDecoder {
             if (!feed(sync, in) || sync.pageout(page) != 1) throw new IOException("not an Ogg file");
             stream.init(page.serialno());
             if (stream.pagein(page) < 0 || stream.packetout(packet) != 1) throw new IOException("broken Ogg header");
-            checkComment(packet);
-            if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
+            Ident ident = Ident.of(packet);
+            if (ident == null || info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
             check(info.channels, info.rate);
             int headers = 1;
             long headerBytes = READ;
@@ -127,7 +127,7 @@ public final class AudioDecoder {
                         if (r == 0) break;
                         if (r < 0) throw new IOException("broken Vorbis header");
                         checkComment(packet); // any header packet that says it's comments
-                        checkSetup(packet); // and any that says it's the setup
+                        checkSetup(packet, ident); // and any that says it's the setup
                         if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
                         headers++;
                     }
@@ -221,6 +221,12 @@ public final class AudioDecoder {
     static final long MAX_PACKET_BYTES = 1L << 20;
     /** Floor 1 points JOrbis has room for (VIF_POSIT). */
     static final int MAX_FLOOR1_POSTS = 63;
+    /** All the tables JOrbis's synthesis_init makes for a stream, estimated: real files take well under a megabyte. */
+    static final long MAX_SETUP_BYTES = 64L << 20;
+    /** A java object's header and a few fields. */
+    private static final long OBJECT = 32;
+    /** Floor 1's look: a handful of arrays of VIF_POSIT + 2. */
+    private static final long FLOOR1_LOOK_BYTES = 8 * ((16 + 4 * 65 + 7) & ~7L) + OBJECT;
     /** What JOrbis may allocate for a setup header's codebooks, in 4-byte values: tens of MB at most. */
     static final long MAX_BOOK_VALUES = 8L << 20;
     /** Residue classification tables (classifications to the classbook's dimensions). */
@@ -231,12 +237,14 @@ public final class AudioDecoder {
     /**
      * The Vorbis setup header's table sizes, checked before JOrbis allocates what they say (Vorbis I spec 4.2.4): a few
      * kilobytes of header can ask for gigabytes of codebooks or residue tables, or loop for ever. Reads the codebooks,
-     * time transforms, floors and residues, and turns down a file whose codebooks would take more than
-     * {@link #MAX_BOOK_VALUES} values, whose floor 1 has more than {@link #MAX_FLOOR1_POSTS} points,
-     * whose residue tables would have more than {@link #MAX_RESIDUE_PARTVALS} entries, or whose header doesn't add up.
-     * Returns the codebooks' values (0 for any other packet).
+     * time transforms, floors, residues, mappings and modes, and turns down a file whose codebooks would take more
+     * than {@link #MAX_BOOK_VALUES} values, whose floor 1 has more than {@link #MAX_FLOOR1_POSTS} points, whose one
+     * residue table would have more than {@link #MAX_RESIDUE_PARTVALS} entries, whose tables all together (each mode
+     * gets its own copy of its mapping's floors and residues) would take more than {@link #MAX_SETUP_BYTES}, or whose
+     * header doesn't add up. [ident] is the stream's identification header. Returns that estimate in bytes (0 for any
+     * other packet).
      */
-    static long checkSetup(Packet packet) throws IOException {
+    static long checkSetup(Packet packet, Ident ident) throws IOException {
         if (packet.bytes < 7 || packet.packet_base[packet.packet] != 5) return 0; // not the setup header
         Bits in = new Bits(packet.packet_base, packet.packet + 7, packet.bytes - 7);
         int books = in.read(8) + 1;
@@ -285,12 +293,22 @@ public final class AudioDecoder {
         int times = in.read(6) + 1;
         for (int i = 0; i < times; i++) if (in.read(16) != 0) throw new IOException("broken Vorbis setup");
         int floors = in.read(6) + 1;
+        // what each floor's look takes, for a short (index 0) and a long block: JOrbis makes one per mode and submap
+        long[][] floorBytes = new long[floors][2];
         for (int i = 0; i < floors; i++) {
             int type = in.read(16);
             if (type == 0) {
-                in.skip(8 + 16 + 16 + 6 + 8);
+                in.read(8); // order
+                in.read(16); // rate
+                int barkmap = in.read(16); // its FFT is 2 * barkmap
+                in.read(6);
+                in.read(8);
                 in.skip(8L * (in.read(4) + 1));
+                for (int f = 0; f < 2; f++) {
+                    floorBytes[i][f] = ints(ident.blocksize(f) / 2) + ints(3L * 2 * barkmap) + ints(32) + OBJECT;
+                }
             } else if (type == 1) {
+                floorBytes[i][0] = floorBytes[i][1] = FLOOR1_LOOK_BYTES;
                 int partitions = in.read(5);
                 int[] classOf = new int[partitions];
                 int maxClass = -1;
@@ -315,6 +333,7 @@ public final class AudioDecoder {
             }
         }
         int residues = in.read(6) + 1;
+        long[] residueBytes = new long[residues];
         for (int i = 0; i < residues; i++) {
             if (in.read(16) > 2) throw new IOException("broken Vorbis residue");
             int begin = in.read(24);
@@ -325,6 +344,9 @@ public final class AudioDecoder {
             if (classbook >= books || end < begin || end > MAX_RESIDUE_END) throw new IOException("broken Vorbis residue");
             double partvals = Math.pow(classifications, dims[classbook]);
             if (partvals * Math.max(1, dims[classbook]) > MAX_RESIDUE_PARTVALS) throw new IOException("Vorbis residue tables too big");
+            // its look: a decode map of partvals int[dim] arrays, and the stage books of each classification
+            residueBytes[i] = ints((long) partvals) + (long) partvals * ints(dims[classbook])
+                    + ints(classifications) + classifications * ints(8) + OBJECT;
             int stages = 0;
             for (int c = 0; c < classifications; c++) {
                 int cascade = in.read(3);
@@ -333,7 +355,80 @@ public final class AudioDecoder {
             }
             in.skip(8L * stages);
         }
-        return values;
+        int mappings = in.read(6) + 1;
+        int[][] submapFloors = new int[mappings][];
+        int[][] submapResidues = new int[mappings][];
+        int channelBits = ilog(ident.channels() - 1);
+        for (int i = 0; i < mappings; i++) {
+            if (in.read(16) != 0) throw new IOException("broken Vorbis mapping");
+            int submaps = in.read(1) == 1 ? in.read(4) + 1 : 1;
+            if (in.read(1) == 1) {
+                int steps = in.read(8) + 1;
+                for (int c = 0; c < steps; c++) {
+                    int magnitude = in.read(channelBits);
+                    int angle = in.read(channelBits);
+                    if (magnitude == angle || magnitude >= ident.channels() || angle >= ident.channels()) {
+                        throw new IOException("broken Vorbis mapping");
+                    }
+                }
+            }
+            if (in.read(2) != 0) throw new IOException("broken Vorbis mapping");
+            if (submaps > 1) {
+                for (int c = 0; c < ident.channels(); c++) if (in.read(4) >= submaps) throw new IOException("broken Vorbis mapping");
+            }
+            submapFloors[i] = new int[submaps];
+            submapResidues[i] = new int[submaps];
+            for (int m = 0; m < submaps; m++) {
+                in.read(8); // time
+                if ((submapFloors[i][m] = in.read(8)) >= floors) throw new IOException("broken Vorbis mapping");
+                if ((submapResidues[i][m] = in.read(8)) >= residues) throw new IOException("broken Vorbis mapping");
+            }
+        }
+        // Everything synthesis_init will take, in one sum: the codebooks, every mode's own copy of its mapping's floor
+        // and residue looks (a few hundred modes and submaps can repeat a table that passed on its own a thousand
+        // times), and the per-channel and per-block buffers.
+        long bytes = values * 4 + (long) books * 6 * OBJECT;
+        bytes += (long) ident.channels() * ident.blocksize(1) * 4 * 4 + (long) ident.blocksize(1) * 4 * 8;
+        int modes = in.read(6) + 1;
+        for (int i = 0; i < modes; i++) {
+            int blockflag = in.read(1);
+            in.read(16); // window type
+            in.read(16); // transform type
+            int mapping = in.read(8);
+            if (mapping >= mappings) throw new IOException("broken Vorbis mode");
+            bytes += 8 * OBJECT;
+            for (int m = 0; m < submapFloors[mapping].length; m++) {
+                bytes += floorBytes[submapFloors[mapping][m]][blockflag] + residueBytes[submapResidues[mapping][m]];
+            }
+            if (bytes > MAX_SETUP_BYTES) throw new IOException("Vorbis tables too big");
+        }
+        if (bytes > MAX_SETUP_BYTES) throw new IOException("Vorbis tables too big");
+        return bytes;
+    }
+
+    /** What an int[] (or float[]) of n takes on the heap: a 16-byte header, rounded up to 8 bytes. */
+    private static long ints(long n) {
+        return (16 + 4 * n + 7) & ~7L;
+    }
+
+    /** The identification header: channels and the two block sizes, which size the setup's tables. */
+    record Ident(int channels, int blockExp0, int blockExp1) {
+        int blocksize(int flag) {
+            return 1 << (flag == 0 ? blockExp0 : blockExp1);
+        }
+
+        /** The identification header's values, or null if this isn't one; broken ones throw. */
+        static Ident of(Packet packet) throws IOException {
+            byte[] data = packet.packet_base;
+            int at = packet.packet;
+            if (packet.bytes < 30 || data[at] != 1) return null;
+            int channels = data[at + 11] & 0xFF;
+            int exp0 = data[at + 28] & 0x0F;
+            int exp1 = (data[at + 28] >> 4) & 0x0F;
+            // Vorbis blocks are 64 to 8192 samples, the short no longer than the long
+            if (channels == 0 || exp0 < 6 || exp1 > 13 || exp0 > exp1) throw new IOException("broken Vorbis header");
+            return new Ident(channels, exp0, exp1);
+        }
     }
 
     /** The Vorbis lookup1_values: the largest r with r^dim <= entries. */

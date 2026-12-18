@@ -43,10 +43,10 @@ class VorbisCorpusTest {
         }
         assertTrue(checked > 1000, checked + " checked");
         assertEquals(List.of(), failed);
-        assertTrue(most < AudioDecoder.MAX_BOOK_VALUES / 10, "largest codebooks " + most);
+        assertTrue(most < AudioDecoder.MAX_SETUP_BYTES / 10, "largest tables " + most + " bytes");
     }
 
-    /** Runs the three header packets through the checks; the setup's codebook values. */
+    /** Runs the three header packets through the checks; the setup's estimated tables, in bytes. */
     static long headers(byte[] bytes) throws Exception {
         SyncState sync = new SyncState();
         sync.init();
@@ -57,7 +57,8 @@ class VorbisCorpusTest {
         Page page = new Page();
         Packet packet = new Packet();
         int headers = 0;
-        long values = 0;
+        long most = 0;
+        AudioDecoder.Ident ident = null;
         while (headers < 3 && sync.pageout(page) == 1) {
             if (stream == null) {
                 stream = new StreamState();
@@ -65,12 +66,12 @@ class VorbisCorpusTest {
             }
             stream.pagein(page);
             while (headers < 3 && stream.packetout(packet) == 1) {
-                headers++;
+                if (headers++ == 0) ident = AudioDecoder.Ident.of(packet);
                 AudioDecoder.checkComment(packet);
-                values = Math.max(values, AudioDecoder.checkSetup(packet));
+                most = Math.max(most, AudioDecoder.checkSetup(packet, ident));
             }
         }
         if (headers < 3) throw new IllegalStateException("only " + headers + " headers");
-        return values;
+        return most;
     }
 }

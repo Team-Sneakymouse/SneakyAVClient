@@ -113,7 +113,9 @@ class AudioDecoderTest {
     @Test
     void aSetupHeaderAskingForHugeTablesIsTurnedDownBeforeAnythingIsAllocated() throws Exception {
         // 3.3 KB asking JOrbis for 256 codebooks of 16.7M entries (17 GB): without the check, a 1 GiB heap runs out
-        for (String name : List.of("/hostile-codebooks.ogg", "/hostile-residue.ogg")) {
+        // 581 bytes whose one residue table (79,507 rows) passes on its own, but 64 modes on a mapping of 16 submaps make
+        // JOrbis build it 1,024 times: plain JOrbis runs a 1 GiB heap out in synthesis_init
+        for (String name : List.of("/hostile-codebooks.ogg", "/hostile-residue.ogg", "/hostile-copies.ogg")) {
             Path file = Path.of(getClass().getResource(name).toURI());
             long before = Pcm.held();
             long t = System.nanoTime();
