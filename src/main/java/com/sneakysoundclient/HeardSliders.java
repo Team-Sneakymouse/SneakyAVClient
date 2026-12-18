@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 /**
  * The sliders this player has heard something on. The Server sounds tab lists no other, so a sound someone else heard
@@ -22,7 +23,9 @@ final class HeardSliders {
 
     /** Voice chat's level for a slider nothing came in on for a moment. */
     private static final double SILENT_DB = -127;
-    /** More ids than any server has, so one can't fill the file. */
+    /** Simple Voice Chat's rule for a category's id: nothing else a server sends is kept. */
+    private static final Pattern ID = Pattern.compile("[a-z_]{1,16}");
+    /** More ids than any server has, so one can't fill the file. Once there are as many, every slider is listed. */
     static final int MOST = 1000;
     private static final long RETRY_NANOS = 10_000_000_000L;
 
@@ -41,7 +44,7 @@ final class HeardSliders {
     HeardSliders(Path file) {
         this.file = file;
         try {
-            if (Files.exists(file)) Files.readAllLines(file).stream().map(String::trim).filter(id -> !id.isEmpty()).limit(MOST).forEach(ids::add);
+            if (Files.exists(file)) Files.readAllLines(file).stream().map(String::trim).filter(id -> ID.matcher(id).matches()).limit(MOST).forEach(ids::add);
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Couldn't read {}: {}", file, e.toString());
         }
@@ -52,11 +55,11 @@ final class HeardSliders {
     }
 
     boolean heard(String slider) {
-        return ids.contains(slider);
+        return ids.contains(slider) || ids.size() >= MOST;
     }
 
     void add(String slider) {
-        if (ids.size() < MOST && ids.add(slider)) changed = true;
+        if (ids.size() < MOST && ID.matcher(slider).matches() && ids.add(slider)) changed = true;
     }
 
     /** Every client tick in a world: what voice chat is playing. What this mod plays itself comes through {@link #add}. */

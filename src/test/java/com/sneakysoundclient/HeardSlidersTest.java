@@ -57,6 +57,16 @@ class HeardSlidersTest {
     }
 
     @Test
+    void onlyWhatCanBeASlidersIdIsKept(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("heard.txt");
+        Files.writeString(file, "birds\nNot an id\n");
+        HeardSliders sliders = new HeardSliders(file);
+        for (String odd : List.of("", "Music", "two\nlines", "a".repeat(17), "music_royal")) sliders.add(odd);
+        sliders.tick(voice, 0);
+        assertEquals(List.of("birds", "music_royal"), Files.readAllLines(file));
+    }
+
+    @Test
     void everythingIsListedWhenVoiceChatCantSayWhatItPlays(@TempDir Path dir) {
         levels = false;
         HeardSliders sliders = new HeardSliders(dir.resolve("heard.txt"));
