@@ -25,6 +25,15 @@ class MetersTest {
     }
 
     @Test
+    void soundsTogetherAddTheirPower() {
+        assertEquals(0, Meters.combined(new double[0]));
+        assertEquals(0, Meters.combined(new double[] {0, 0}));
+        assertEquals(0.5, Meters.combined(new double[] {0.5, 0}), 1e-9);
+        assertEquals(0.5 + 3.01 / 60, Meters.combined(new double[] {0.5, 0.5}), 1e-3);
+        assertEquals(1, Meters.combined(new double[] {1, 1}));
+    }
+
+    @Test
     void itRisesAtOnceAndFallsSteadilyWhenItReachesTheEar() {
         Meters meters = new Meters();
         meters.add("a", 1, SECOND);

@@ -79,13 +79,31 @@ chat's (debug overlay, setup reset), as does V until its first-time setup is don
 
 - **Audio**: speaker and microphone, microphone and all sound on or off, voice chat's settings and menu (groups,
   recording), and the game's key binds.
-- **Players**: every other player with a volume slider, searchable by account name or tab list name. Those in voice range
-  (the server's voice distance, or your voice chat group) come first. A talking player's name is green.
+- **Players**: every other player with their head and a volume slider, as "Character name (AccountName)", searchable by
+  either. Those in voice range (the server's voice distance, or your voice chat group) come first. A talking player's
+  name is green.
 - **Server sounds**: the volume sliders server plugins registered, plus "Everything else", in groups.
 - **Songs**: whether the server has the plugin and what plays its sounds, downloads in progress, deleting saved songs
   (not ones in use, just promised to the server, or inside one of your music folders), the headphone delay, and your
   music folders. Folders are added with the system's folder dialog on 26.2; 26.3 and later have none, so drag a folder
   onto the game window (that works on 26.2 too).
+
+**Character names** come from the server (`NAMES`). Once it has sent one, nothing else is used: someone it gives no
+name (no character, `/hidename`, vanished) shows as their account name alone. A server that sends none leaves the tab
+list's name, where it differs.
+
+**Meters**: under each slider, what you are hearing from that row now, on a dB scale down to -60: after its volumes,
+mute, group and overall volume, fades and distance, so nothing shows for what is muted or out of range. A group's header
+adds up its sounds. It reads the signal before the sound device mixes it into its speakers (two speakers each get about
+4.5 dB less). **Heard now** beside the search box lists only the players and sounds there has been sound from in the last
+5 s, muted ones included; the list holds still while you drag or point at a row's controls.
+
+What the meters can't know, because voice chat doesn't say:
+
+- "Everything else" has no meter, and "Heard now" never lists it, so an empty list doesn't mean nothing is playing.
+- A server sound still on voice chat that comes from a place shows its full level anywhere in range.
+- A whisper fades with distance on the meter as normal speech does.
+- Of several voice chat sounds on one slider, the meter shows the latest, not their sum.
 
 Closing a voice chat screen opened from the menu, by its Back button or Escape, comes back to the menu.
 

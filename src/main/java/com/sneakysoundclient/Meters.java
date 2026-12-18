@@ -92,6 +92,15 @@ final class Meters {
         return row.db - FALL_DB_PER_SECOND * Math.max(0, now - row.at) / 1e9;
     }
 
+    /** The meter for sounds heard together: their powers added up. */
+    static double combined(double[] levels) {
+        double power = 0;
+        for (double level : levels) {
+            if (level > 0) power += Math.pow(10, (FLOOR_DB - level * FLOOR_DB) / 10);
+        }
+        return power > 0 ? fraction(10 * Math.log10(power)) : 0;
+    }
+
     static double fraction(double db) {
         return Math.clamp((db - FLOOR_DB) / -FLOOR_DB, 0, 1);
     }

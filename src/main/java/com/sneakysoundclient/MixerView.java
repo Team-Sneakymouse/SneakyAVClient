@@ -206,14 +206,12 @@ final class MixerView {
         slider(graphics, y, volume, entry.mix() == null ? null : MixerVolumes.heard(entry), Meters.LIVE.level(key, System.nanoTime()));
     }
 
-    /** A group's sounds together: the loudest of them, listed or not. */
+    /** A group's sounds together, listed or not. */
     private double groupLevel(String mix) {
         long now = System.nanoTime();
-        double level = 0;
-        for (String slider : voice.categories()) {
-            if (mix.equals(MixerModel.group(slider).mix())) level = Math.max(level, Meters.LIVE.level(Meters.sound(slider), now));
-        }
-        return level;
+        return Meters.combined(voice.categories().stream()
+                .filter(slider -> mix.equals(MixerModel.group(slider).mix()))
+                .mapToDouble(slider -> Meters.LIVE.level(Meters.sound(slider), now)).toArray());
     }
 
     /** {@code heard} is what a share of a group's volume comes to, shown beside the share when they differ. */
@@ -251,7 +249,7 @@ final class MixerView {
 
     private Component empty() {
         if (!filter.isBlank()) return Component.literal("Nothing matches");
-        if (heardOnly) return Component.literal("Nothing is playing right now");
+        if (heardOnly) return Component.literal("Nothing here is playing right now");
         return Component.literal(players ? "Nobody else is here" : "This server has no sounds of its own");
     }
 
