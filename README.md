@@ -87,6 +87,8 @@ chat's (debug overlay, setup reset), as does V until its first-time setup is don
   music folders. Folders are added with the system's folder dialog on 26.2; 26.3 and later have none, so drag a folder
   onto the game window (that works on 26.2 too).
 
+Closing a voice chat screen opened from the menu, by its Back button or Escape, comes back to the menu.
+
 On both volume tabs drag a slider to set it (it snaps to 100%, at most 400%), right-click it for 100%; the far left
 mutes. **Mute** silences a row and **Unmute** puts its old volume back, also after a restart. Click a header to fold it.
 A group has a volume on its header, and each slider in it is a share of that: music at 50% with Brickton at 50% plays

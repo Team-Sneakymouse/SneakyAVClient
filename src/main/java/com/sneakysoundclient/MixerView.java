@@ -32,7 +32,8 @@ final class MixerView {
 
     private static final int ROW = 20, SLIDER_HEIGHT = 14, FACE = 12, SCROLLBAR = 4, MUTE = 40;
     private static final int WHITE = 0xFFFFFFFF, DIM = 0xFFA0A0A0, TALKING = 0xFF55FF55;
-    private static final int PANEL = 0xB0101010, HEADER = 0xC0303844, HOVER = 0x30FFFFFF;
+    static final int PANEL = 0xB0101010;
+    private static final int HEADER = 0xC0303844, HOVER = 0x30FFFFFF;
     private static final int TRACK = 0xFF202020, FILL = 0xFF3C8F4A, BOOST = 0xFFB8862B, MUTED = 0xFF8F3C3C;
     private static final int BUTTON = 0xFF505050;
     /** How near 100% a drag has to be to land on it exactly, as a share of the highest volume. */

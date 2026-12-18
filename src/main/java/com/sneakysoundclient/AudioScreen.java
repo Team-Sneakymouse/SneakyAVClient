@@ -56,6 +56,9 @@ final class AudioScreen extends Screen {
     /** The system's folder dialog, or null where the game has none (26.3 on): folders are dropped on the window then. */
     private static final Method FOLDER_DIALOG = folderDialog();
 
+    /** Set going by the buttons for voice chat's screens; the client tick asks it when to come back. */
+    static final MenuReturn RETURN = new MenuReturn();
+
     // Kept for the session
     private static Tab shown = Tab.AUDIO;
     private static boolean choosingFolder;
@@ -96,6 +99,9 @@ final class AudioScreen extends Screen {
         if (shown == Tab.PLAYERS || shown == Tab.SOUNDS) {
             volumes(shown == Tab.PLAYERS);
         } else {
+            // behind everything else: the volume tabs' panel, so text reads over a bright sky
+            addRenderableWidget(new Canvas(x, 28, panel, height - 56,
+                    graphics -> graphics.fill(x, 28, x + panel, height - 28, MixerView.PANEL)));
             rowWidth = Math.min(width - 30, 310);
             LinearLayout rows = LinearLayout.vertical().spacing(4);
             if (shown == Tab.AUDIO) audio(rows);
@@ -209,7 +215,10 @@ final class AudioScreen extends Screen {
     /** A button for one of voice chat's screens. */
     private Button page(String label, VoiceChat voice, VoiceChat.Page page) {
         Button button = button(label, () -> {
-            if (voice.screen(page, this) instanceof Screen screen) minecraft.gui.setScreen(screen);
+            if (voice.screen(page, this) instanceof Screen screen) {
+                RETURN.opened();
+                minecraft.gui.setScreen(screen);
+            }
         });
         refresh.add(greyed(button, () -> voice == null ? NEEDS_VOICE_CHAT : voice.canOpen(page) ? null : UNSUPPORTED));
         return button;
@@ -278,7 +287,10 @@ final class AudioScreen extends Screen {
             if (yes) cleared = SneakySoundClient.cache.clear();
             minecraft.gui.setScreen(this);
         }, Component.literal("Delete saved songs?"), Component.literal("They're downloaded again when the server next plays them.")))));
-        if (cleared != null) rows.addChild(line(rowWidth, this::deleted));
+        if (cleared != null) {
+            rows.addChild(line(rowWidth, this::deleted));
+            rows.addChild(line(rowWidth, this::kept));
+        }
 
         LatencySlider delay = new LatencySlider(rowWidth - 94);
         Button reset = button("Reset to " + DEFAULT_LATENCY, delay::reset);
@@ -289,7 +301,9 @@ final class AudioScreen extends Screen {
         for (Path folder : Config.musicFolders) {
             Button remove = button("Remove", () -> changeFolders(lines -> MusicFolders.without(lines, folder)));
             remove.setWidth(60);
-            StringWidget path = line(rowWidth - 64, folder::toString);
+            String fitted = MusicFolders.shortened(folder.toString(), folder.getFileSystem().getSeparator(),
+                    text -> font.width(text) <= rowWidth - 64);
+            StringWidget path = line(rowWidth - 64, () -> fitted);
             path.setTooltip(Tooltip.create(Component.literal(folder.toString())));
             beside(rows, remove, path);
         }
@@ -335,8 +349,11 @@ final class AudioScreen extends Screen {
     private String deleted() {
         if (!cleared.isDone()) return "Deleting...";
         if (cleared.isCompletedExceptionally()) return "Couldn't delete: the cache folder can't be read";
-        FileCache.Cleared done = cleared.join();
-        return "Deleted " + done.removed() + (done.kept() == 0 ? "" : ". Kept " + done.kept() + " that couldn't be deleted now");
+        return "Deleted " + cleared.join().removed();
+    }
+
+    private String kept() {
+        return cleared.isDone() && !cleared.isCompletedExceptionally() ? cleared.join().kept() : "";
     }
 
     private static String megabytes(long bytes) {

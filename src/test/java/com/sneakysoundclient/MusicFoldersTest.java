@@ -116,4 +116,12 @@ class MusicFoldersTest {
         assertThrows(java.io.IOException.class, () -> Config.storeKaraokeLatency(file, 100));
         assertArrayEquals(before, Files.readAllBytes(file));
     }
+
+    @Test
+    void aLongPathLosesItsStartNotTheFoldersName() {
+        String path = "C:\\Users\\someone\\Music\\Lords of Minecraft";
+        assertEquals(path, MusicFolders.shortened(path, "\\", text -> true));
+        assertEquals("...\\Music\\Lords of Minecraft", MusicFolders.shortened(path, "\\", text -> text.length() <= 30));
+        assertEquals("...of Minecraft", MusicFolders.shortened(path, "\\", text -> text.length() <= 15));
+    }
 }

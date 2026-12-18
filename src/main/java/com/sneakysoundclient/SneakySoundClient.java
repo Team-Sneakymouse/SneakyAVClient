@@ -108,7 +108,10 @@ public final class SneakySoundClient implements ClientModInitializer {
             tickPing();
             GameSurroundings.tick(VOICES_ENGINE);
             VoiceChat voice = VoiceChat.get();
-            if (voice != null && client.player != null) MixerVolumes.tick(voice.isOwnScreen(client.gui.screen()));
+            if (voice == null) return;
+            boolean theirs = voice.isOwnScreen(client.gui.screen());
+            if (client.player != null) MixerVolumes.tick(theirs);
+            if (AudioScreen.RETURN.closed(client.gui.screen(), theirs) && client.player != null) client.gui.setScreen(new AudioScreen());
         });
         if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());
         AudioKey.register();

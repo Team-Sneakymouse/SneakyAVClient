@@ -480,8 +480,21 @@ public final class FileCache {
         });
     }
 
-    /** What deleting the saved files did: {@code kept} are in use, promised to the server, or couldn't be removed. */
-    public record Cleared(int removed, int kept) {
+    /**
+     * What deleting the saved files did. Kept: {@code playing} ones, {@code recent} ones (promised to the server in the
+     * last few minutes), ones in a music folder, and ones the disk wouldn't remove.
+     */
+    public record Cleared(int removed, int playing, int recent, int inMusicFolders, int failed) {
+
+        /** Why files were kept, in the player's words; empty if none were. */
+        String kept() {
+            List<String> why = new ArrayList<>();
+            if (playing > 0) why.add(playing + " playing now");
+            if (recent > 0) why.add(recent + " used in the last few minutes");
+            if (inMusicFolders > 0) why.add(inMusicFolders + " in your music folders");
+            if (failed > 0) why.add(failed + " that couldn't be removed");
+            return why.isEmpty() ? "" : "Kept " + String.join(", ", why);
+        }
     }
 
     /**
@@ -490,22 +503,30 @@ public final class FileCache {
      */
     public CompletableFuture<Cleared> clear() {
         return fromIo(() -> {
-            int removed = 0, kept = 0;
+            int removed = 0, playing = 0, recent = 0, listed = 0, failed = 0;
             long now = System.nanoTime();
             for (Path file : ownFiles()) {
                 String name = file.getFileName().toString();
                 String hash = name.substring(0, name.indexOf('.'));
                 boolean theirs = folders.reaches(file);
                 synchronized (this) { // as in evict: no play takes hold of it between the check and the delete
-                    if (theirs || isPinned(hash, now) || held.containsKey(hash)) {
-                        kept++;
+                    if (theirs) {
+                        listed++;
+                        continue;
+                    }
+                    if (held.containsKey(hash)) {
+                        playing++;
+                        continue;
+                    }
+                    if (isPinned(hash, now)) {
+                        recent++;
                         continue;
                     }
                     try {
                         Files.deleteIfExists(file);
                     } catch (IOException e) {
                         SneakySoundClient.LOGGER.warn("Could not remove {} from the cache: {}", name, e.toString());
-                        kept++;
+                        failed++;
                         continue;
                     }
                     verified.values().removeIf(s -> s.path.equals(file));
@@ -513,7 +534,7 @@ public final class FileCache {
                 }
             }
             knownStored = -1;
-            return new Cleared(removed, kept);
+            return new Cleared(removed, playing, recent, listed, failed);
         });
     }
 

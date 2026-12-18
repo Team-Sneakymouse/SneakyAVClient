@@ -599,7 +599,7 @@ class FileCacheTest {
         ask(cache, FILE, wanted, CONNECTION);
         assertEquals(new FileCache.Downloads(1, 0, FILE.length), cache.downloads());
 
-        assertEquals(new FileCache.Cleared(1, 1), cache.clear().get());
+        assertEquals(new FileCache.Cleared(1, 0, 1, 0, 0), cache.clear().get());
         assertTrue(Files.exists(dir.resolve(HASH + ".ogg")));
         assertTrue(Files.exists(dir.resolve("mine.ogg")));
         assertFalse(Files.exists(dir.resolve(old + ".wav")));
@@ -618,7 +618,7 @@ class FileCacheTest {
         cache.awaitIdle();
         cache.hold(HASH);
         forgetPins(cache); // only the play keeps it
-        assertEquals(new FileCache.Cleared(0, 1), cache.clear().get());
+        assertEquals(new FileCache.Cleared(0, 1, 0, 0, 0), cache.clear().get());
 
     }
 
@@ -654,10 +654,10 @@ class FileCacheTest {
         Path link = Files.createSymbolicLink(dir.resolve("music"), cacheDir);
         for (Path listed : List.of(cacheDir, dir, link, cacheDir.resolve("../cache"))) {
             cache.folders(new MusicFolders(List.of(listed)));
-            assertEquals(new FileCache.Cleared(0, 1), cache.clear().get(), listed.toString());
+            assertEquals(new FileCache.Cleared(0, 0, 0, 1, 0), cache.clear().get(), listed.toString());
         }
         cache.folders(new MusicFolders(List.of()));
-        assertEquals(new FileCache.Cleared(1, 0), cache.clear().get());
+        assertEquals(new FileCache.Cleared(1, 0, 0, 0, 0), cache.clear().get());
     }
 
     @Test
@@ -686,5 +686,12 @@ class FileCacheTest {
         java.lang.reflect.Field pinned = FileCache.class.getDeclaredField("pinned");
         pinned.setAccessible(true);
         ((Map<?, ?>) pinned.get(cache)).clear();
+    }
+
+    @Test
+    void whyFilesWereKeptIsSaidInPlainWords() {
+        assertEquals("", new FileCache.Cleared(3, 0, 0, 0, 0).kept());
+        assertEquals("Kept 1 playing now, 2 used in the last few minutes", new FileCache.Cleared(0, 1, 2, 0, 0).kept());
+        assertEquals("Kept 1 in your music folders, 1 that couldn't be removed", new FileCache.Cleared(0, 0, 0, 1, 1).kept());
     }
 }

@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -134,6 +135,21 @@ public final class MusicFolders {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * A path cut at the start until it {@code fits}, so the folder's own name shows: whole names while that works, else
+     * as much of the end as there is room for.
+     */
+    static String shortened(String path, String separator, Predicate<String> fits) {
+        if (fits.test(path)) return path;
+        for (int at = path.indexOf(separator, 1); at >= 0; at = path.indexOf(separator, at + 1)) {
+            String cut = "..." + path.substring(at);
+            if (fits.test(cut)) return cut;
+        }
+        int from = 0;
+        while (from < path.length() && !fits.test("..." + path.substring(from))) from = path.offsetByCodePoints(from, 1);
+        return "..." + path.substring(from);
     }
 
     /** The list file's lines with {@code folder} added, unless it's listed; everything else stays. */
