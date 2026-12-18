@@ -84,8 +84,11 @@ public final class FileCache {
         int next;
         long written;
         MessageDigest digest;
+        /** Its temp file and stream; guarded by the download, as {@link FileCache#close()} lets go of them on its own thread. */
         Path tmp;
         OutputStream out;
+        /** Let go of for good: no stream is opened for it any more. Guarded by the download. */
+        boolean gone;
         /** When it was asked for or last took a chunk. */
         volatile long active = System.nanoTime();
 
@@ -287,7 +290,8 @@ public final class FileCache {
             try {
                 write(download, index, count, data);
             } catch (IOException e) {
-                SneakySoundClient.LOGGER.warn("Could not write {}: {}", download.hash, e.toString());
+                // a stream closed under it by close() or a disconnect isn't worth a word
+                if (downloads.get(download.hash) == download) SneakySoundClient.LOGGER.warn("Could not write {}: {}", download.hash, e.toString());
                 discard(download);
             } finally {
                 queuedBytes.addAndGet(-charge);
@@ -298,7 +302,7 @@ public final class FileCache {
     private void write(Download d, int index, int count, byte[] data) throws IOException {
         if (downloads.get(d.hash) != d) return; // dropped meanwhile
         if (d.count != count) {
-            closeQuietly(d);
+            closeQuietly(d, false);
             d.count = count;
             d.next = 0;
             d.written = 0;
@@ -314,20 +318,28 @@ public final class FileCache {
             return;
         }
         if (Files.isSymbolicLink(dir)) throw new IOException("the cache folder is a link");
-        if (d.out == null) {
-            Files.createDirectories(dir);
-            if (Files.isSymbolicLink(dir)) throw new IOException("the cache folder is a link");
-            d.tmp = dir.resolve(d.hash + ".part");
-            Files.deleteIfExists(d.tmp); // left by a crash, or whatever is there: not followed
-            d.out = Files.newOutputStream(d.tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+        OutputStream out;
+        synchronized (d) {
+            if (d.gone) return;
+            if (d.out == null) {
+                Files.createDirectories(dir);
+                if (Files.isSymbolicLink(dir)) throw new IOException("the cache folder is a link");
+                d.tmp = dir.resolve(d.hash + ".part");
+                Files.deleteIfExists(d.tmp); // left by a crash, or whatever is there: not followed
+                d.out = Files.newOutputStream(d.tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            }
+            out = d.out;
         }
-        d.out.write(data);
+        out.write(data);
         d.digest.update(data);
         d.written += data.length;
         d.active = System.nanoTime(); // only a chunk taken counts as progress
         if (++d.next < count) return;
-        d.out.close();
-        d.out = null;
+        synchronized (d) {
+            if (d.gone) return; // closed meanwhile: its file is gone
+            d.out = null;
+        }
+        out.close();
         if (d.written != d.size || !HexFormat.of().formatHex(d.digest.digest()).equals(d.hash)) {
             SneakySoundClient.LOGGER.warn("Downloaded file {} failed its hash check", d.hash);
             discard(d);
@@ -374,28 +386,10 @@ public final class FileCache {
             gone = new ArrayList<>(downloads.values());
             downloads.clear();
         }
-        // on the IO thread, behind writes already queued (they find their download gone and stop)
-        boolean done = false;
-        try {
-            io.submit(() -> gone.forEach(this::discard)).get(2, TimeUnit.SECONDS);
-            done = true;
-        } catch (java.util.concurrent.RejectedExecutionException e) {
-            done = true; // closed already
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException | java.util.concurrent.TimeoutException e) {
-            SneakySoundClient.LOGGER.warn("Could not close the cache's downloads in time: {}", e.toString());
-        }
+        // here, whatever the IO thread is doing: a write still queued finds its download gone, one under way its
+        // stream closed (quietly), and a finished one isn't kept (the generation moved on)
+        gone.forEach(d -> closeQuietly(d, true));
         io.shutdownNow();
-        if (done) return;
-        // stuck: once the thread has stopped, here
-        try {
-            if (!io.awaitTermination(1, TimeUnit.SECONDS)) return; // left for the next start's tidy-up
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return;
-        }
-        gone.forEach(this::discard);
     }
 
     /** Drops downloads in progress (a disconnect): a server sends what it was sending again when asked again. */
@@ -440,17 +434,28 @@ public final class FileCache {
 
     private void discard(Download d) {
         downloads.remove(d.hash, d);
-        closeQuietly(d);
+        closeQuietly(d, true);
     }
 
-    private static void closeQuietly(Download d) {
+    /** Closes its stream and deletes its temp file, unless the cache folder has become a link; {@code forGood}: no new one. */
+    private void closeQuietly(Download d, boolean forGood) {
+        OutputStream out;
+        Path tmp;
+        synchronized (d) {
+            if (forGood) d.gone = true;
+            out = d.out;
+            tmp = d.tmp;
+            d.out = null;
+            d.tmp = null;
+        }
         try {
-            if (d.out != null) d.out.close();
-            if (d.tmp != null) Files.deleteIfExists(d.tmp);
+            if (out != null) out.close();
         } catch (IOException ignored) {
         }
-        d.out = null;
-        d.tmp = null;
+        try {
+            if (tmp != null && !Files.isSymbolicLink(dir)) Files.deleteIfExists(tmp);
+        } catch (IOException ignored) {
+        }
     }
 
     /** Opens the cache folder's listing. A seam for tests: a folder that can't be listed. */

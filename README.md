@@ -41,7 +41,9 @@ What it does:
   turned off, an error), so the server unmutes. A play that ends before its first frame, or on its own before its
   `STARTED` went out, says `FAILED` too, and so does one while voice chat is turned off or not set up yet (it would
   play nothing). After a `STOP` nothing is said. Nothing queued for a play
-  goes once it's stopped. While a frame of the track went out in the last 100 ms, each mic frame from SVC's `ClientSoundEvent` (SVC fires it only for what it
+  goes once it's stopped. While a frame of the track went out in the last 100 ms, and after the track ends on its own
+  for the output latency (`karaoke-latency-ms`) and two frames more (about 200 ms by default; a `STOP`, a disconnect
+  or voice chat stopping ends that at once), each mic frame from SVC's `ClientSoundEvent` (SVC fires it only for what it
   sends to the server itself: push-to-talk held or voice activated, not muted or disabled) is Opus-encoded
   (Concentus, bundled) and sent as `VOCAL`, stamped with the track position you were hearing.
 

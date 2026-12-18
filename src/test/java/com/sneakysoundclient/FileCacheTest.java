@@ -493,6 +493,54 @@ class FileCacheTest {
     }
 
     @Test
+    void closingDeletesPartialDownloadsEvenWithItsThreadStuck(@TempDir Path dir) throws Exception {
+        byte[] other = FILE.clone();
+        other[0] = 1;
+        String otherHash = sha256(other);
+        java.util.concurrent.CountDownLatch stuck = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        FileCache cache = open(new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) -> {
+            replies.add((type == SneakySoundClient.HAVE ? "HAVE " : "WANT ") + hash + "@" + connection);
+            if (hash.equals(otherHash)) { // the IO thread hangs answering it
+                stuck.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, FileCache.DEFAULT_MAX_CACHE_BYTES, FileCache.IDLE_NANOS));
+        try {
+            ask(cache, FILE, HASH, CONNECTION);
+            cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+            cache.awaitIdle();
+            assertTrue(Files.exists(dir.resolve(HASH + ".part")));
+            cache.offer(otherHash, other.length, "ogg", CONNECTION);
+            assertTrue(stuck.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            cache.chunk(HASH, 1, 3, Arrays.copyOfRange(FILE, 1000, 2000), CONNECTION); // queued behind it
+            long started = System.nanoTime();
+            cache.close();
+            assertTrue(System.nanoTime() - started < 500_000_000L, "doesn't wait for the stuck thread");
+            assertFalse(Files.exists(dir.resolve(HASH + ".part")), "the half-written file is gone");
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void nothingIsDeletedThroughACacheFolderThatBecameALink(@TempDir Path dir) throws Exception {
+        Path folder = dir.resolve("cache");
+        FileCache cache = cache(folder);
+        ask(cache, FILE, HASH, CONNECTION);
+        cache.chunk(HASH, 0, 3, Arrays.copyOfRange(FILE, 0, 1000), CONNECTION);
+        cache.awaitIdle();
+        Path real = Files.move(folder, dir.resolve("elsewhere"));
+        Files.createSymbolicLink(folder, real);
+        cache.close();
+        assertTrue(Files.exists(real.resolve(HASH + ".part")), "not deleted through the link");
+    }
+
+    @Test
     void closingDeletesPartialDownloadsBeforeItReturns(@TempDir Path dir) throws Exception {
         FileCache cache = cache(dir);
         ask(cache, FILE, HASH, CONNECTION);
