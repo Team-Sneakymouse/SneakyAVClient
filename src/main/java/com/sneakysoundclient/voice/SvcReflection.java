@@ -69,7 +69,8 @@ public final class SvcReflection implements VoiceChat {
         }
     }
 
-    private record Config(Method api, Method config, Method string, Method flag) {
+    /** One value of the client config: {@code read} is the accessor's getter for its type. */
+    private record Setting(Method api, Method config, Method read) {
     }
 
     private record Mute(Method manager, Method get, Method set) {
@@ -82,9 +83,12 @@ public final class SvcReflection implements VoiceChat {
                            Method get, Method set, Method save) {
     }
 
-    private record Sounds(Method manager, Method categories, Method id, Method search, Method display,
-                          Method description, Method displayDescription, String other, Field config,
-                          Method get, Method set, Method save) {
+    private record Sounds(Method manager, Method categories, Method id, Field config, Method get, Method set,
+                          Method save) {
+    }
+
+    /** What the sounds are called: apart from {@link Sounds}, so their volumes go on working without it. */
+    private record Labels(Method search, Method display, Method description, Method displayDescription, String other) {
     }
 
     private record Range(Method client, Method connection, Method data, Method distance) {
@@ -96,12 +100,14 @@ public final class SvcReflection implements VoiceChat {
     private record Talking(Method client, Method cache, Method talking) {
     }
 
-    private final Part<Config> config;
+    private final Part<Setting> setup;
+    private final Part<Setting> devices;
     private final Map<Page, Part<Constructor<?>>> screens = new EnumMap<>(Page.class);
     private final Part<Mute> mute;
     private final Part<Disable> disable;
     private final Part<Players> players;
     private final Part<Sounds> sounds;
+    private final Part<Labels> labels;
     private final Part<Range> range;
     private final Part<Group> group;
     private final Part<Talking> talking;
@@ -120,13 +126,8 @@ public final class SvcReflection implements VoiceChat {
 
         // The public API's client config, through its implementation: the API hands it to plugins only once voice chat
         // connects, and the menu key is pressed on servers without voice chat too
-        config = new Part<>("client config", () -> {
-            Method api = type.apply("plugins.impl.VoicechatClientApiImpl").get().getMethod("instance");
-            Method get = type.apply("api.VoicechatClientApi").get().getMethod("getClientConfig");
-            Class<?> accessor = type.apply("api.config.ConfigAccessor").get();
-            return new Config(api, get, accessor.getMethod("getString", String.class, String.class),
-                    accessor.getMethod("getBoolean", String.class, boolean.class));
-        });
+        setup = new Part<>("setup state", () -> setting(type, "getBoolean", boolean.class));
+        devices = new Part<>("device names", () -> setting(type, "getString", String.class));
         lookUpScreen(Page.SPEAKER, type.apply("gui.audiodevice.SelectSpeakerScreen"), Screen.class);
         lookUpScreen(Page.MICROPHONE, type.apply("gui.audiodevice.SelectMicrophoneScreen"), Screen.class);
         lookUpScreen(Page.SETTINGS, type.apply("gui.VoiceChatSettingsScreen"), Screen.class);
@@ -151,13 +152,17 @@ public final class SvcReflection implements VoiceChat {
             Class<?> category = type.apply("plugins.impl.VolumeCategoryImpl").get();
             return new Sounds(clientManager.get().getMethod("getCategoryManager"),
                     type.apply("plugins.CategoryManager").get().getMethod("getCategories"),
-                    category.getMethod("getId"), category.getMethod("getSearchName"), category.getMethod("getDisplayName"),
-                    category.getMethod("getDescription"), category.getMethod("getDisplayDescription"),
-                    (String) type.apply("config.CategoryVolumeConfig").get().getField("OTHER_CATEGORY").get(null),
+                    category.getMethod("getId"),
                     voicechatClient.get().getField("CATEGORY_VOLUME_CONFIG"),
                     volumeConfig.get().getMethod("getVolume", Object.class),
                     volumeConfig.get().getMethod("setVolume", Object.class, double.class, String[].class),
                     volumeConfig.get().getMethod("save"));
+        });
+        labels = new Part<>("sound names", () -> {
+            Class<?> category = type.apply("plugins.impl.VolumeCategoryImpl").get();
+            return new Labels(category.getMethod("getSearchName"), category.getMethod("getDisplayName"),
+                    category.getMethod("getDescription"), category.getMethod("getDisplayDescription"),
+                    (String) type.apply("config.CategoryVolumeConfig").get().getField("OTHER_CATEGORY").get(null));
         });
         range = new Part<>("voice distance", () -> new Range(clientManager.get().getMethod("getClient"),
                 clientVoicechat.get().getMethod("getConnection"),
@@ -170,6 +175,13 @@ public final class SvcReflection implements VoiceChat {
                 type.apply("voice.client.TalkCache").get().getMethod("isTalking", UUID.class)));
     }
 
+    private static Setting setting(Function<String, Lookup<Class<?>>> type, String getter, Class<?> value)
+            throws ReflectiveOperationException {
+        return new Setting(type.apply("plugins.impl.VoicechatClientApiImpl").get().getMethod("instance"),
+                type.apply("api.VoicechatClientApi").get().getMethod("getClientConfig"),
+                type.apply("api.config.ConfigAccessor").get().getMethod(getter, String.class, value));
+    }
+
     private void lookUpScreen(Page page, Lookup<Class<?>> type, Class<?>... parameters) {
         screens.put(page, new Part<>(page.name().toLowerCase(java.util.Locale.ROOT) + " screen",
                 () -> type.get().getConstructor(parameters)));
@@ -177,7 +189,7 @@ public final class SvcReflection implements VoiceChat {
 
     @Override
     public boolean setupFinished() {
-        return config.call(false, c -> (Boolean) c.flag.invoke(c.config.invoke(c.api.invoke(null)), "onboarding_finished", false));
+        return setup.call(false, s -> (Boolean) s.read.invoke(s.config.invoke(s.api.invoke(null)), "onboarding_finished", false));
     }
 
     @Override
@@ -191,7 +203,7 @@ public final class SvcReflection implements VoiceChat {
     }
 
     private String setting(String key) {
-        return config.call(null, c -> (String) c.string.invoke(c.config.invoke(c.api.invoke(null)), key, ""));
+        return devices.call(null, s -> (String) s.read.invoke(s.config.invoke(s.api.invoke(null)), key, ""));
     }
 
     @Override
@@ -275,18 +287,32 @@ public final class SvcReflection implements VoiceChat {
     @Override
     public List<MixerModel.Sound> sounds() {
         return sounds.call(List.of(), s -> {
-            List<Object[]> found = new ArrayList<>();
-            for (Object category : (Collection<?>) s.categories.invoke(s.manager.invoke(null))) {
-                Object description = s.description.invoke(category) == null ? "" : ((Component) s.displayDescription.invoke(category)).getString();
-                found.add(new Object[] {s.search.invoke(category), new MixerModel.Sound((String) s.id.invoke(category),
-                        ((Component) s.display.invoke(category)).getString(), (String) description)});
+            Collection<?> categories = (Collection<?>) s.categories.invoke(s.manager.invoke(null));
+            List<MixerModel.Sound> named = labels.call(null, l -> named(s, l, categories));
+            if (named != null) return named;
+            List<MixerModel.Sound> plain = new ArrayList<>();
+            for (Object category : categories) {
+                String id = (String) s.id.invoke(category);
+                plain.add(new MixerModel.Sound(id, id, ""));
             }
-            found.sort(Comparator.comparing(f -> (String) f[0], String.CASE_INSENSITIVE_ORDER));
-            List<MixerModel.Sound> all = new ArrayList<>();
-            all.add(new MixerModel.Sound(s.other, "Everything else", "Sounds with no slider of their own"));
-            found.forEach(f -> all.add((MixerModel.Sound) f[1]));
-            return all;
+            plain.sort(Comparator.comparing(MixerModel.Sound::id));
+            return plain;
         });
+    }
+
+    private static List<MixerModel.Sound> named(Sounds s, Labels l, Collection<?> categories)
+            throws ReflectiveOperationException {
+        List<Object[]> found = new ArrayList<>();
+        for (Object category : categories) {
+            Object description = l.description.invoke(category) == null ? "" : ((Component) l.displayDescription.invoke(category)).getString();
+            found.add(new Object[] {l.search.invoke(category), new MixerModel.Sound((String) s.id.invoke(category),
+                    ((Component) l.display.invoke(category)).getString(), (String) description)});
+        }
+        found.sort(Comparator.comparing(f -> (String) f[0], String.CASE_INSENSITIVE_ORDER));
+        List<MixerModel.Sound> all = new ArrayList<>();
+        all.add(new MixerModel.Sound(l.other, "Everything else", "Sounds with no slider of their own"));
+        found.forEach(f -> all.add((MixerModel.Sound) f[1]));
+        return all;
     }
 
     @Override

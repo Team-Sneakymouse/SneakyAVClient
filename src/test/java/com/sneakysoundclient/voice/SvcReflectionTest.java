@@ -1,5 +1,6 @@
 package com.sneakysoundclient.voice;
 
+import com.sneakysoundclient.MixerModel;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -80,5 +81,66 @@ public class SvcReflectionTest {
         voice.muted(false);
         assertNull(voice.muted(), "greyed out once it has thrown");
         assertTrue(voice.canOpen(VoiceChat.Page.MENU));
+    }
+
+    /** A voice chat whose client config has lost its text getter, and whose sounds have lost their names. */
+    public static final class Api {
+        public static Api instance() {
+            return new Api();
+        }
+
+        public Flags getClientConfig() {
+            return new Flags();
+        }
+    }
+
+    public static final class Flags {
+        public boolean getBoolean(String key, boolean otherwise) {
+            return true;
+        }
+    }
+
+    public static final class Client {
+        public static final Volumes CATEGORY_VOLUME_CONFIG = new Volumes();
+
+        public static Client getCategoryManager() {
+            return new Client();
+        }
+
+        public List<Category> getCategories() {
+            return List.of(new Category());
+        }
+    }
+
+    public static final class Category {
+        public String getId() {
+            return "music";
+        }
+    }
+
+    public static final class Volumes {
+        public double getVolume(Object id) {
+            return 0.5;
+        }
+
+        public void setVolume(Object id, double volume, String... comment) {
+        }
+
+        public void save() {
+        }
+    }
+
+    @Test
+    void aLostNameCostsNeitherTheSetupCheckNorTheVolumes() {
+        SvcReflection voice = with(Map.of("plugins.impl.VoicechatClientApiImpl", Api.class,
+                "api.VoicechatClientApi", Api.class, "api.config.ConfigAccessor", Flags.class,
+                "voice.client.ClientManager", Client.class, "plugins.CategoryManager", Client.class,
+                "plugins.impl.VolumeCategoryImpl", Category.class, "VoicechatClient", Client.class,
+                "config.VolumeConfigBase", Volumes.class));
+        assertTrue(voice.setupFinished());
+        assertNull(voice.speaker());
+        assertTrue(voice.soundsSupported());
+        assertEquals(0.5, voice.categoryVolume("music"));
+        assertEquals(List.of(new MixerModel.Sound("music", "music", "")), voice.sounds());
     }
 }
