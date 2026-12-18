@@ -292,6 +292,33 @@ class PlaybackTest {
     }
 
     @Test
+    void aStopAfterManyOthersStillHoldsBackTheQueuedFailed() throws Exception {
+        List<Runnable> queued = new CopyOnWriteArrayList<>();
+        Playback.send = (connection, bytes, still) -> queued.add(() -> {
+            if (still.getAsBoolean()) sent.add("FAILED " + java.nio.ByteBuffer.wrap(bytes, 1, 8).getLong());
+        });
+        long now = System.nanoTime();
+        Playback.start(9L, "ab".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        assertTrue(until(() -> queued.size() == 1 && Playback.active() == 0, 2 * SECOND));
+        for (long other = 100; other < 140; other++) Playback.stop(other); // more than any history would keep
+        Playback.stop(9L);
+        queued.forEach(Runnable::run);
+        assertEquals(List.of(), sent);
+        assertEquals(0, Playback.reporting(), "nothing held once its report ran");
+    }
+
+    @Test
+    void aReplacementPlayThatIsTurnedDownStillEndsTheOldOne() throws Exception {
+        String hash = cached(null);
+        long now = System.nanoTime();
+        Playback.start(9L, hash, now, 0L, 1f, false, "connection", now);
+        assertTrue(until(() -> Playback.active() == 1, SECOND));
+        Playback.start(9L, hash, now, 0L, 0f, true, "connection", now); // volume 0: turned down
+        assertTrue(until(() -> Playback.active() == 0 && !sent.isEmpty(), 2 * SECOND), sent.toString());
+        assertEquals(List.of("FAILED 9 it came with volume 0.0"), sent, "the new one says why, the old one stopped");
+    }
+
+    @Test
     void theStartIsPlacedWithTheClockAsItWasWhenPlayCame(@TempDir Path elsewhere) throws Exception {
         String tone = cached(null);
         FileCache full = SneakySoundClient.cache;

@@ -229,11 +229,15 @@ public final class SneakySoundClient implements ClientModInitializer {
         sendOn(connection, message, () -> true);
     }
 
-    /** As {@link #sendOn(Object, byte[])}, and only if {@code still} says so when it goes. */
+    /**
+     * As {@link #sendOn(Object, byte[])}, and only if {@code still} says so when it goes. {@code still} is asked every
+     * time, on the connection or not, so whoever queued the message knows it's settled.
+     */
     static void sendOn(Object connection, byte[] message, java.util.function.BooleanSupplier still) {
         SoundPayload payload = new SoundPayload(message);
         Minecraft.getInstance().execute(() -> {
-            if (connection != null && Minecraft.getInstance().getConnection() == connection && still.getAsBoolean()) ClientPlayNetworking.send(payload);
+            boolean go = still.getAsBoolean();
+            if (go && connection != null && Minecraft.getInstance().getConnection() == connection) ClientPlayNetworking.send(payload);
         });
     }
 }

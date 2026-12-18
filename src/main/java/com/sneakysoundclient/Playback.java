@@ -110,37 +110,45 @@ public final class Playback implements Runnable {
     private volatile boolean stopped;
     /** Stopped by the server (STOP, a new play with its id, or leaving): then its FAILED is no news to it. */
     private volatile boolean stoppedByServer;
-    /** In the order plays were made: what [ENDED_BY_SERVER] compares with. */
-    private final long seq;
     /** The clock's offset when the PLAY came, if it had one: where the start is on our clock, whatever comes after. */
     private final Long offsetAtPlay;
 
-    private static final java.util.concurrent.atomic.AtomicLong SEQ = new java.util.concurrent.atomic.AtomicLong();
     /**
-     * The last plays the server ended by id, after a play left [ACTIVE] too: a STOP ends every play with its id made
-     * before it, a PLAY every one before itself. A FAILED queued for one of them is no news to the server and stays back.
+     * Plays with a report (STARTED, FAILED) queued for the client thread, by id, until it runs: in [ACTIVE] or not, a
+     * STOP or PLAY for the id marks them ended by the server, and their FAILED stays back. Each entry counts its reports.
      */
-    private static final java.util.Map<Long, Long> ENDED_BY_SERVER = new java.util.LinkedHashMap<>() {
-        @Override
-        protected boolean removeEldestEntry(java.util.Map.Entry<Long, Long> eldest) {
-            return size() > 16;
-        }
-    };
+    private static final java.util.Map<Long, java.util.Map<Playback, Integer>> REPORTING = new ConcurrentHashMap<>();
 
-    private static void endedByServer(long playId, long before) {
-        synchronized (ENDED_BY_SERVER) {
-            ENDED_BY_SERVER.remove(playId); // to the newest end
-            ENDED_BY_SERVER.put(playId, before);
-        }
+    /** The server ended every play with this id so far: running, waiting, or with a report still queued. */
+    private static void endedByServer(long playId) {
+        Playback active = ACTIVE.remove(playId);
+        if (active != null) active.stopByServer();
+        // after ACTIVE: a play queues its report before it leaves ACTIVE, so it's found in one or the other
+        REPORTING.computeIfPresent(playId, (id, plays) -> {
+            plays.keySet().forEach(p -> p.stoppedByServer = true);
+            return plays;
+        });
     }
 
-    /** Whether the server ended this play: stopped it while running, or since, by its id. */
-    private boolean endedByServer() {
-        if (stoppedByServer) return true;
-        synchronized (ENDED_BY_SERVER) {
-            Long before = ENDED_BY_SERVER.get(playId);
-            return before != null && seq < before;
-        }
+    /** Sends a report for this play, held while it's queued so the server ending the play reaches it. */
+    private void report(byte[] message, BooleanSupplier still) {
+        REPORTING.compute(playId, (id, plays) -> {
+            if (plays == null) plays = new java.util.HashMap<>();
+            plays.merge(this, 1, Integer::sum);
+            return plays;
+        });
+        send.send(connection, message, () -> {
+            REPORTING.computeIfPresent(playId, (id, plays) -> {
+                plays.computeIfPresent(this, (p, n) -> n == 1 ? null : n - 1);
+                return plays.isEmpty() ? null : plays;
+            });
+            return still.getAsBoolean();
+        });
+    }
+
+    /** Pending reports, for tests. */
+    static int reporting() {
+        return REPORTING.size();
     }
     /** Getting ready, ready (it plays), or out of time. */
     private final AtomicInteger state = new AtomicInteger(PREPARING);
@@ -169,7 +177,6 @@ public final class Playback implements Runnable {
         this.karaoke = karaoke;
         this.connection = connection;
         this.received = received;
-        this.seq = SEQ.incrementAndGet();
         Clock clock = SneakySoundClient.CLOCK;
         this.offsetAtPlay = clock.isSynced() ? clock.offset() : null;
     }
@@ -183,6 +190,7 @@ public final class Playback implements Runnable {
     /** A PLAY that arrived at {@code receivedNanos} (System.nanoTime()). */
     public static void start(long playId, String hash, long startServerNanos, long fromSample, float volume,
                              boolean karaoke, Object connection, long receivedNanos) {
+        endedByServer(playId); // every earlier play with this id, running or not, even if this one is turned down
         Playback playback = new Playback(playId, hash, startServerNanos, fromSample, volume, karaoke, connection, receivedNanos);
         String wrong = !(volume > 0 && volume <= MAX_VOLUME) ? "it came with volume " + volume
                 : fromSample < 0 ? "it came with a negative start"
@@ -193,9 +201,8 @@ public final class Playback implements Runnable {
             playback.fail(wrong);
             return;
         }
-        endedByServer(playId, playback.seq); // every earlier play with this id, running or not
         Playback old = ACTIVE.put(playId, playback);
-        if (old != null) old.stopByServer(); // replaced
+        if (old != null) old.stopByServer(); // a PLAY for the same id in between
         long left = receivedNanos + PREPARE_NANOS - System.nanoTime();
         playback.expiry = TIMER.schedule(playback::expire, Math.max(0, left), TimeUnit.NANOSECONDS);
         try {
@@ -208,14 +215,13 @@ public final class Playback implements Runnable {
     }
 
     public static void stop(long playId) {
-        endedByServer(playId, SEQ.get() + 1); // every play with this id so far, running or not
-        Playback playback = ACTIVE.remove(playId);
-        if (playback != null) playback.stopByServer();
+        endedByServer(playId);
     }
 
     public static void stopAll() {
         ACTIVE.values().forEach(Playback::stopByServer);
         ACTIVE.clear();
+        REPORTING.values().forEach(plays -> plays.keySet().forEach(p -> p.stoppedByServer = true));
     }
 
     private void stopByServer() {
@@ -275,11 +281,11 @@ public final class Playback implements Runnable {
         if (stopped || !failed.compareAndSet(false, true)) return;
         SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
         // queued now and sent on the client thread: a local stop right after (out of time) doesn't hold it back
-        if (karaoke) sendFailed(reason, () -> !endedByServer());
+        if (karaoke) sendFailed(reason, () -> !stoppedByServer);
     }
 
     private void sendFailed(String reason, BooleanSupplier still) {
-        send.send(connection, SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
+        report(SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
             out.writeLong(playId);
             out.writeUTF(reason);
         }), still);
@@ -295,7 +301,7 @@ public final class Playback implements Runnable {
         if (!startedQueued.get()) {
             fail("the track ended before it played");
         } else if (failed.compareAndSet(false, true)) {
-            sendFailed("the track ended before it started", () -> !stopped && !endedByServer() && !startedSent);
+            sendFailed("the track ended before it started", () -> !stopped && !stoppedByServer && !startedSent);
         }
     }
 
@@ -420,7 +426,7 @@ public final class Playback implements Runnable {
             channel.accept(frame);
             lastFrame = System.nanoTime();
             if (karaoke && !stopped && !failed.get() && startedQueued.compareAndSet(false, true)) {
-                send.send(connection, SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)), () -> {
+                report(SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)), () -> {
                     if (!current()) return false;
                     startedSent = true;
                     return true;
