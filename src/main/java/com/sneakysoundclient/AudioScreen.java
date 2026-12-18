@@ -229,8 +229,13 @@ final class AudioScreen extends Screen {
     private Button device(String label, VoiceChat voice, VoiceChat.Page page) {
         Button button = page(label, voice, page);
         String name = voice == null ? null : page == VoiceChat.Page.SPEAKER ? voice.speaker() : voice.microphone();
-        if (name != null) button.setMessage(Component.literal(label + ": " + (name.isEmpty() ? "System default" : name)));
+        if (name != null) button.setMessage(Component.literal(label + ": " + deviceName(name)));
         return button;
+    }
+
+    /** A sound device as Windows or the system calls it: OpenAL puts "OpenAL Soft on " before every one. */
+    static String deviceName(String name) {
+        return name.isEmpty() ? "System default" : name.replaceFirst("^OpenAL Soft on (?=.)", "");
     }
 
     // ---- Players and Server sounds
