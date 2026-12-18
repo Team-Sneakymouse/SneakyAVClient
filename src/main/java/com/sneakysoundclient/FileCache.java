@@ -631,6 +631,9 @@ public final class FileCache {
      * the folder that fails returns more than any quota: nothing new is downloaded until one works. Known to be under
      * the quota (by what this cache stored since its last look), it doesn't look; files changed in the folder by
      * something else meanwhile aren't seen until the next look.
+     *
+     * <p>Unlike {@link #clear}, this doesn't skip files inside a music folder, on purpose: our hash-named files are our
+     * downloads, and keeping them for a listed parent folder would fill the cache once and then stop every download.
      */
     private long evict(Path keep) {
         // under the quota by what's known: no need to look through (and sort) the whole folder

@@ -21,4 +21,12 @@ class MenuReturnTest {
         assertFalse(back.closed("our menu, by its Back button", false));
         assertFalse(back.closed(null, false), "closed from there, it stays closed");
     }
+
+    @Test
+    void aNewConnectionDoesntBringTheMenuBack() {
+        MenuReturn back = new MenuReturn();
+        back.opened();
+        back.forget();
+        assertFalse(back.closed(null, false));
+    }
 }

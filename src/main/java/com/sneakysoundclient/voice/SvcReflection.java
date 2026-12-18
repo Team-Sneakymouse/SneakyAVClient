@@ -189,7 +189,7 @@ public final class SvcReflection implements VoiceChat {
 
     @Override
     public boolean setupFinished() {
-        return setup.call(false, s -> (Boolean) s.read.invoke(s.config.invoke(s.api.invoke(null)), "onboarding_finished", false));
+        return setup.call(true, s -> (Boolean) s.read.invoke(s.config.invoke(s.api.invoke(null)), "onboarding_finished", false));
     }
 
     @Override

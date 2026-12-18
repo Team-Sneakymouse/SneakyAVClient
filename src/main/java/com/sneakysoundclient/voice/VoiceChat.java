@@ -19,7 +19,7 @@ public interface VoiceChat {
     record Account(UUID id, String name, UUID group) {
     }
 
-    /** False while its first-time setup is unfinished, and when that isn't known: then its key is left to it. */
+    /** False only while its first-time setup is known to be unfinished: then its key is left to it. */
     boolean setupFinished();
 
     /** The chosen device's name, empty for the system's default; null if it doesn't say. */

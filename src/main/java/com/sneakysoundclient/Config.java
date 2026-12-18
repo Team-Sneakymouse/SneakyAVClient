@@ -97,9 +97,9 @@ public final class Config {
 
     static void saveKaraokeLatency(Supplier<Path> file) {
         if (!latencyUnsaved) return;
-        latencyUnsaved = false;
         try {
             storeKaraokeLatency(file.get(), karaokeLatencyMs);
+            latencyUnsaved = false; // only now: a write that failed is tried again
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Could not save the headphone delay: {}", e.toString());
         }

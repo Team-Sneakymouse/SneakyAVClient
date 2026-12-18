@@ -86,6 +86,7 @@ public final class SneakySoundClient implements ClientModInitializer {
             CLOCK.reset();
             helloTries = HELLO_TRIES;
             nextHelloNanos = 0;
+            client.execute(AudioScreen.RETURN::forget);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             welcomed = false;
@@ -96,6 +97,7 @@ public final class SneakySoundClient implements ClientModInitializer {
                 cache.clearPartials(); // whatever the plays did: no half-download goes on to the next server
                 VOICES_ENGINE.disconnected();
                 client.execute(MixerVolumes::flush);
+                client.execute(AudioScreen.RETURN::forget);
             }
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {

@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MusicFoldersTest {
 
@@ -142,6 +143,21 @@ class MusicFoldersTest {
             Files.delete(file);
             Config.saveKaraokeLatency(() -> file);
             assertFalse(Files.exists(file), "nothing new to write");
+        } finally {
+            Config.karaokeLatencyMs = before;
+        }
+    }
+
+    @Test
+    void aDelayThatCouldntBeWrittenIsTriedAgain() throws Exception {
+        Path inTheWay = Files.write(dir.resolve("a-file"), new byte[1]);
+        Path file = dir.resolve("retry.properties");
+        int before = Config.karaokeLatencyMs;
+        try {
+            Config.karaokeLatency(240);
+            Config.saveKaraokeLatency(() -> inTheWay.resolve("in-a-file.properties"));
+            Config.saveKaraokeLatency(() -> file);
+            assertTrue(Files.readString(file).contains("karaoke-latency-ms=240"));
         } finally {
             Config.karaokeLatencyMs = before;
         }

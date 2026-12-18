@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MixerVolumesTest {
@@ -53,5 +55,17 @@ class MixerVolumesTest {
         GroupVolumes volumes = new GroupVolumes(Map.of(), Map.of());
         volumes.remember("player:someone", 0.5);
         assertTrue(volumes.takeChanged());
+    }
+
+    @Test
+    void aWriteThatWorkedLeavesNothingToWriteAndAFailedOneDoes(@TempDir Path dir) throws Exception {
+        GroupVolumes volumes = new GroupVolumes(Map.of(), Map.of());
+        volumes.remember("player:someone", 0.5);
+        assertThrows(java.io.IOException.class, () -> MixerVolumes.write(dir.resolve("no/such/mix.json"), volumes));
+        assertTrue(volumes.takeChanged());
+
+        volumes.remember("player:someone", 0.5);
+        MixerVolumes.write(dir.resolve("mix.json"), volumes);
+        assertFalse(volumes.takeChanged());
     }
 }

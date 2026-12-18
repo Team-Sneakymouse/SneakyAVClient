@@ -76,6 +76,7 @@ final class MixerVolumes {
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         Files.writeString(temp, GSON.toJson(saved));
         Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+        volumes.takeChanged(); // it's all in the file now
     }
 
     /** Tried again later if it fails. */
@@ -162,7 +163,6 @@ final class MixerVolumes {
             set(row, volumes().beforeMute(key(row)));
         }
         save(row);
-        write();
     }
 
     /** A slider dragged from {@code from} to the far left is muted too: unmuting goes back there. */

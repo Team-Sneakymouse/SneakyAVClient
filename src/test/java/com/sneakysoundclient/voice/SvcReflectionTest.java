@@ -56,7 +56,7 @@ public class SvcReflectionTest {
             assertFalse(voice.canOpen(page));
             assertNull(voice.screen(page, null));
         }
-        assertFalse(voice.setupFinished(), "unknown: the key is left to voice chat");
+        assertTrue(voice.setupFinished(), "unknown: the key is ours");
         assertNull(voice.speaker());
         assertNull(voice.muted());
         assertNull(voice.disabled());
@@ -142,5 +142,43 @@ public class SvcReflectionTest {
         assertTrue(voice.soundsSupported());
         assertEquals(0.5, voice.categoryVolume("music"));
         assertEquals(List.of(new MixerModel.Sound("music", "music", "")), voice.sounds());
+    }
+
+    public static final class ConfigApi {
+        private static Object config;
+
+        public static ConfigApi instance() {
+            return new ConfigApi();
+        }
+
+        public Object getClientConfig() {
+            return config;
+        }
+    }
+
+    public static final class Setup {
+        private final boolean finished;
+
+        Setup(boolean finished) {
+            this.finished = finished;
+        }
+
+        public boolean getBoolean(String key, boolean otherwise) {
+            return finished;
+        }
+    }
+
+    @Test
+    void theSetupIsUnfinishedOnlyWhenVoiceChatSaysSo() {
+        Map<String, Class<?>> there = Map.of("plugins.impl.VoicechatClientApiImpl", ConfigApi.class,
+                "api.VoicechatClientApi", ConfigApi.class, "api.config.ConfigAccessor", Setup.class);
+        assertTrue(with(Map.of()).setupFinished(), "nothing to look it up in");
+
+        ConfigApi.config = new Setup(false);
+        assertFalse(with(there).setupFinished());
+        ConfigApi.config = new Setup(true);
+        assertTrue(with(there).setupFinished());
+        ConfigApi.config = null; // the call on it fails
+        assertTrue(with(there).setupFinished());
     }
 }

@@ -14,6 +14,11 @@ final class MenuReturn {
         following = true;
     }
 
+    /** The connection ended or a new one began: the screen we opened belonged to the old one. */
+    void forget() {
+        following = false;
+    }
+
     /**
      * Every tick, with the screen shown now (null in the game): true, once, when our menu should open again. Anything
      * that isn't voice chat's takes over from us, so nothing is brought back after it.
