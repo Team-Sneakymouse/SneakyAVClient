@@ -41,9 +41,11 @@ final class ClipStream implements AutoCloseable {
 
     /**
      * What all decoders together may hold: rings, loops, resampling tables and what a file's headers ask for. 32
-     * ordinary songs at odd pitches take about 70 MB; a file made to need more than is left isn't played here.
+     * ordinary songs at odd pitches take about 80 MB; a file made to need more than is left isn't played here.
      */
     static final long MAX_BYTES = 96L << 20;
+    /** A voice's audio packets: the biggest in 8,765 of our files is 8 KB. */
+    static final long MAX_PACKET_BYTES = 128L << 10;
     private static final AtomicLong HELD = new AtomicLong();
 
     /** One decoder's share of {@link #MAX_BYTES}, or a part of it. */
@@ -122,6 +124,9 @@ final class ClipStream implements AutoCloseable {
     private boolean over;
     private IOException failure;
     private volatile boolean closed;
+    private boolean running;
+    /** The ring's, given back once the voice is closed and nothing decodes into it. */
+    private final Share held = new Share();
     private final Runnable task = this::run;
 
     ClipStream(VoiceOps.Play play, Source source, long from) {
@@ -139,10 +144,13 @@ final class ClipStream implements AutoCloseable {
 
     /** Decodes until the timeline ends or it's closed. Tests call it on a thread of theirs. */
     void run() {
-        if (closed) return;
+        synchronized (this) {
+            if (closed) return;
+            running = true;
+        }
         // one open file for the whole voice: each time round a loop it's read again from its start
         try (source; Share share = new Share(); FileChannel file = open()) {
-            share.take(RING * 2L);
+            held.take(RING * 2L);
             synchronized (this) {
                 ring = new short[RING];
             }
@@ -174,7 +182,19 @@ final class ClipStream implements AutoCloseable {
         } catch (RuntimeException | Error e) {
             // JOrbis on a broken file, or no memory: this voice only
             end(new IOException(e.toString()));
+        } finally {
+            synchronized (this) {
+                running = false;
+                giveBack();
+            }
         }
+    }
+
+    /** Holding this. */
+    private void giveBack() {
+        if (!closed || running) return;
+        ring = null;
+        held.close();
     }
 
     private FileChannel open() throws IOException {
@@ -250,6 +270,11 @@ final class ClipStream implements AutoCloseable {
         @Override
         public void reserve(long bytes) throws IOException {
             share.take(bytes);
+        }
+
+        @Override
+        public long maxPacketBytes() {
+            return MAX_PACKET_BYTES;
         }
     }
 
@@ -342,7 +367,7 @@ final class ClipStream implements AutoCloseable {
         int had = 0;
         for (int i = 0; i < n; i++) {
             long at = index + i;
-            boolean here = at >= base && at < end;
+            boolean here = ring != null && at >= base && at < end;
             out[i] = here ? ring[(int) (at % RING)] : 0;
             if (here || at < 0) had++;
         }
@@ -355,6 +380,7 @@ final class ClipStream implements AutoCloseable {
         DECODERS.remove(task); // if its turn hasn't come, it needn't
         synchronized (this) {
             notifyAll();
+            giveBack();
         }
     }
 }

@@ -149,6 +149,18 @@ class ClipStreamTest {
     }
 
     @Test
+    void theRingIsCountedUntilTheVoiceIsClosed() throws Exception {
+        until("others are done", () -> ClipStream.held() == 0);
+        ClipStream stream = new ClipStream(play(1, 5000, -1), source(ramp(dir, 5000)), 0).begin();
+        until("over", () -> stream.endsBy(5000));
+        until("only the ring is left", () -> ClipStream.held() == 2L * ClipStream.RING);
+        stream.close();
+        assertEquals(0, ClipStream.held());
+        new ClipStream(play(1, 5000, -1), source(ramp(dir, 5000)), 0).close(); // it never began
+        assertEquals(0, ClipStream.held());
+    }
+
+    @Test
     void makingTablesCanBeStopped() {
         int[] rows = {0};
         org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.CancellationException.class, () -> new Resampler(99_991, 48_000, () -> {
@@ -161,9 +173,11 @@ class ClipStreamTest {
         ClipStream none = new ClipStream(play(1, 5000, -1), source(null), 0);
         none.run();
         assertTrue(none.failure() instanceof ClipStream.NoFile);
+        none.close();
         ClipStream text = new ClipStream(play(1, 5000, 0), source(Files.writeString(dir.resolve("a.ogg"), "not audio at all")), 0);
         text.run();
         assertNotNull(text.failure());
+        text.close();
         assertFalse(text.failure() instanceof ClipStream.NoFile);
     }
 

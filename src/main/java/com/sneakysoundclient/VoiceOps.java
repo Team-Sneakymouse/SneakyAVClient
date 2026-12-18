@@ -3,6 +3,7 @@ package com.sneakysoundclient;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -130,10 +131,13 @@ final class VoiceOps {
         });
     }
 
-    static byte[] engine(boolean ready, String reason) {
+    /** {@code voices}: the numbers of those it has, at most {@link VoiceEngine#MAX_VOICES}. */
+    static byte[] engine(boolean ready, String reason, Collection<Integer> voices) {
         return SneakySoundClient.bytes(SneakySoundClient.ENGINE, out -> {
             out.writeBoolean(ready);
             out.writeUTF(shortened(reason));
+            out.writeByte(voices.size());
+            for (int voice : voices) out.writeInt(voice);
         });
     }
 

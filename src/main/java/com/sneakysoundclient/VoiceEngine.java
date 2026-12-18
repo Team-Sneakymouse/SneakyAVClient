@@ -45,6 +45,10 @@ final class VoiceEngine {
     private static final long RETRY_NANOS = 1_000_000_000L;
     private static final long MAX_RETRY_NANOS = 300_000_000_000L;
     private static final long LASTED = 60_000_000_000L;
+    /** The server is told this often that voices can play, and which there are; after 6 s without it takes them back. */
+    private static final long SAY_NANOS = 2_000_000_000L;
+    /** With the game standing still this long nothing reaches the server, which will take the voices back: they end here first. */
+    private static final long FROZEN_NANOS = 4_000_000_000L;
     /** Operations waiting; a server that sends more than this engine can take starts over. */
     static final int MAX_WAITING = 4096;
     /** Operations done in one step, so however many wait, the voices playing get their sound in between. */
@@ -76,6 +80,11 @@ final class VoiceEngine {
         ClipStream.Source file(String hash);
 
         void send(Object connection, byte[] message);
+
+        /** When the game last ran a tick, by {@link #nanoTime}: while it stands still nothing is sent. */
+        default long ticked() {
+            return nanoTime();
+        }
 
         default long nanoTime() {
             return System.nanoTime();
@@ -171,6 +180,7 @@ final class VoiceEngine {
     private Speaker speaker;
     private String notReady = "no sound device yet";
     private boolean announced;
+    private long saidAt;
     /** The device that was asked for, when it was opened, and when its choice was last looked at. */
     private String device;
     private long openedAt;
@@ -314,15 +324,20 @@ final class VoiceEngine {
             if (fresh || drop) dropAll();
             if (fresh) {
                 connection = current;
-                openAt = around.nanoTime();
+                openAt = lookedAt = volumesAt = around.nanoTime();
+                volumes.clear();
+            }
+            if (!voices.isEmpty() && around.nanoTime() - around.ticked() > FROZEN_NANOS) {
+                SneakySoundClient.LOGGER.info("The game stands still: voices go back to voice chat");
+                dropAll();
             }
             if (flooded && speaker != null) {
                 SneakySoundClient.LOGGER.warn("The server sent more for voices than can be done: starting over with them");
-                around.send(connection, VoiceOps.engine(false, "too much at once"));
+                around.send(connection, VoiceOps.engine(false, "too much at once", List.of()));
                 announce();
             }
             device();
-            if (tell && !announced) announce();
+            if (!announced && (tell || speaker != null && around.nanoTime() - saidAt >= SAY_NANOS)) announce();
             for (VoiceOps.Op op : ops) apply(op);
             if (speaker == null) return;
             readClock();
@@ -342,11 +357,13 @@ final class VoiceEngine {
         long now = around.nanoTime();
         if (speaker != null && !speaker.connected()) {
             failed("the sound device is gone");
-        } else if (speaker != null && now - lookedAt >= LOOK_NANOS) {
+        }
+        if (now - lookedAt >= LOOK_NANOS) {
             lookedAt = now;
             if (!Objects.equals(around.device(), device)) {
-                shut("changing the sound device");
-                openAt = now;
+                if (speaker != null) shut("changing the sound device");
+                openAt = now; // also if the last one was to be tried again later: this one may work
+                pause = RETRY_NANOS / 2;
             }
         }
         if (speaker != null || now - openAt < 0) return;
@@ -400,7 +417,8 @@ final class VoiceEngine {
     private void announce() {
         if (connection == null) return;
         announced = true;
-        around.send(connection, VoiceOps.engine(speaker != null, notReady == null ? "" : notReady));
+        saidAt = around.nanoTime();
+        around.send(connection, VoiceOps.engine(speaker != null, notReady == null ? "" : notReady, voices.keySet()));
     }
 
     private void dropAll() {

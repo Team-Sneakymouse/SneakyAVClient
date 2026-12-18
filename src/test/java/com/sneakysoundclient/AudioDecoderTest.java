@@ -94,21 +94,116 @@ class AudioDecoderTest {
     }
 
     @Test
-    void aVorbisCommentHeaderWhoseLengthsDontFitIsTurnedDown() throws Exception {
-        assertThrows(IOException.class, () -> AudioDecoder.checkComment(comment(Integer.MAX_VALUE, 0)), "vendor");
-        assertThrows(IOException.class, () -> AudioDecoder.checkComment(comment(4, 0x7FFFFFFF)), "comment count");
-        AudioDecoder.checkComment(comment(4, 0));
+    void coverArtOfAnySizeCostsNothingAndChangesNothing(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Path tone = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
+        long[] plain = read(tone, Long.MAX_VALUE);
+        // a comment that fits a page, just does or just doesn't, and takes many
+        for (int size : new int[] {0, 100, 60_000, 65_004, 65_005, 65_006, 200_000, 4 << 20}) {
+            long[] with = read(write(dir, "cover-" + size + ".ogg", withComment(tone, size)), Long.MAX_VALUE);
+            assertEquals(plain[0], with[0], size + ": samples");
+            assertEquals(plain[1], with[1], size + ": what they are");
+            assertTrue(with[2] - plain[2] <= 150_000, size + ": " + (with[2] - plain[2]) + " bytes more");
+        }
+        IOException e = assertThrows(IOException.class, () -> read(write(dir, "cover-9m.ogg", withComment(tone, 9 << 20)), Long.MAX_VALUE));
+        assertEquals("Vorbis headers too big", e.getMessage());
     }
 
-    /** A comment header packet: a vendor of the given length (4 bytes there) and a comment count. */
-    private static Packet comment(int vendorLength, int count) {
-        ByteBuffer data = ByteBuffer.allocate(7 + 4 + 4 + 4 + 1).order(ByteOrder.LITTLE_ENDIAN);
-        data.put((byte) 3).put("vorbis".getBytes()).putInt(vendorLength).put("ABCD".getBytes()).putInt(count).put((byte) 1);
-        Packet packet = new Packet();
-        packet.packet_base = data.array();
-        packet.packet = 0;
-        packet.bytes = data.capacity();
-        return packet;
+    @Test
+    void whoeverTakesTheSamplesSaysHowBigAPacketMayBe() throws Exception {
+        Path tone = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
+        assertEquals("Vorbis packet too big", assertThrows(IOException.class, () -> read(tone, 100)).getMessage());
+    }
+
+    /** How many samples, a hash of them, and the bytes it asked for. */
+    private static long[] read(Path file, long maxPacket) throws IOException {
+        long[] got = new long[3];
+        AudioDecoder.decode(file, AudioDecoder.MAX_SECONDS, new AudioDecoder.Sink() {
+            @Override
+            public void put(float sample) {
+                got[0]++;
+                got[1] = got[1] * 31 + Float.floatToIntBits(sample);
+            }
+
+            @Override
+            public void check() {
+            }
+
+            @Override
+            public void reserve(long bytes) {
+                got[2] += bytes;
+            }
+
+            @Override
+            public long maxPacketBytes() {
+                return Math.min(maxPacket, AudioDecoder.MAX_PACKET_BYTES);
+            }
+        });
+        return got;
+    }
+
+    /** The same audio with a comment header of {@code size} bytes and a few, in as many pages as it takes. */
+    private static byte[] withComment(Path file, int size) throws IOException {
+        byte[] in = java.nio.file.Files.readAllBytes(file);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        ByteBuffer comment = ByteBuffer.allocate(size + 20).order(ByteOrder.LITTLE_ENDIAN);
+        comment.put((byte) 3).put("vorbis".getBytes()).putInt(0).putInt(1).putInt(size).position(size + 19).put((byte) 1);
+        int at = page(in, 0);
+        out.write(in, 0, at); // the first header has a page of its own
+        java.io.ByteArrayOutputStream setup = new java.io.ByteArrayOutputStream();
+        int packets = 0;
+        while (packets < 2) { // the old comment, and the setup, which ends a page
+            int body = at + 27 + (in[at + 26] & 255);
+            for (int s = 0; s < (in[at + 26] & 255); s++) {
+                int length = in[at + 27 + s] & 255;
+                if (packets == 1) setup.write(in, body, length);
+                body += length;
+                if (length < 255) packets++;
+            }
+            at = body;
+        }
+        java.io.ByteArrayOutputStream lacing = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream bodies = new java.io.ByteArrayOutputStream();
+        for (byte[] packet : List.of(comment.array(), setup.toByteArray())) {
+            for (int left = packet.length; left >= 0; left -= 255) lacing.write(Math.min(left, 255));
+            bodies.write(packet);
+        }
+        int number = 1;
+        int from = 0;
+        boolean continued = false;
+        for (int s = 0; s < lacing.size(); s += 255) {
+            byte[] segments = java.util.Arrays.copyOfRange(lacing.toByteArray(), s, Math.min(lacing.size(), s + 255));
+            int length = 0;
+            for (byte segment : segments) length += segment & 255;
+            ByteBuffer page = ByteBuffer.allocate(27 + segments.length + length).order(ByteOrder.LITTLE_ENDIAN);
+            page.put("OggS".getBytes()).put((byte) 0).put((byte) (continued ? 1 : 0)).putLong(0).put(in, 14, 4).putInt(0).putInt(0)
+                    .put((byte) segments.length).put(segments).put(bodies.toByteArray(), from, length);
+            from += length;
+            continued = segments[segments.length - 1] == -1;
+            numbered(page.array(), number++, out);
+        }
+        for (int end; at < in.length; at = end) {
+            end = at + page(in, at);
+            numbered(java.util.Arrays.copyOfRange(in, at, end), number++, out);
+        }
+        return out.toByteArray();
+    }
+
+    /** How long the Ogg page at {@code at} is. */
+    private static int page(byte[] in, int at) {
+        int length = 27 + (in[at + 26] & 255);
+        for (int s = 0; s < (in[at + 26] & 255); s++) length += in[at + 27 + s] & 255;
+        return length;
+    }
+
+    private static void numbered(byte[] page, int number, java.io.ByteArrayOutputStream out) throws IOException {
+        ByteBuffer.wrap(page).order(ByteOrder.LITTLE_ENDIAN).putInt(18, number).putInt(22, 0);
+        int crc = 0;
+        for (byte b : page) {
+            crc ^= b << 24;
+            for (int bit = 0; bit < 8; bit++) crc = crc << 1 ^ (crc < 0 ? 0x04C11DB7 : 0);
+        }
+        ByteBuffer.wrap(page).order(ByteOrder.LITTLE_ENDIAN).putInt(22, crc);
+        out.write(page);
     }
 
     @Test

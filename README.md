@@ -42,7 +42,12 @@ What it does:
   plays on, apart from Minecraft's and voice chat's own, while you're on such a server, and follows your choice of
   device within a second. A song's file is decoded a little ahead as it plays, so it takes no more memory than an
   effect. At most 32 at once. While the engine can't play (no voice chat installed, no sound device, an OpenAL without
-  what it needs) it tells the server, which goes back to voice chat, and it tries the device again in a while.
+  what it needs) it tells the server, which goes back to voice chat, and it tries the device again in a while, or at
+  once when you choose another. Every 2 s it tells the server which voices it has, so one that got lost on the way
+  goes back to voice chat too, and it ends them itself when the game stands still for 4 s.
+  Known limits: a sound device that takes the sound and loses it without an error (some virtual ones) isn't noticed, so
+  voices are silent there until you choose another; and Simple Voice Chat's own recordings don't have the voices this
+  mod plays, as they never reach voice chat.
 - Karaoke: says `STARTED` once the track is audible (the server mutes your normal voice then), and `FAILED` with a
   reason at most once: before `STARTED`, or after it if playing stops other than at the track's end (voice chat
   turned off, an error), so the server unmutes. A play that ends before its first frame, or on its own before its

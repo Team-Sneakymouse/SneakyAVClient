@@ -11,6 +11,7 @@ import java.nio.file.Path;
 /** The game and voice chat, for the {@link VoiceEngine}. */
 final class GameSurroundings implements VoiceEngine.Surroundings {
 
+    private static volatile long tickedAt = System.nanoTime();
     private static final long LOOK_NANOS = 1_000_000_000L;
     private long laterAt;
     private long later;
@@ -20,6 +21,7 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
      * more keeps its last place: the server says where it goes from there.
      */
     static void tick(VoiceEngine engine) {
+        tickedAt = System.nanoTime();
         var level = Minecraft.getInstance().level;
         if (level == null) return;
         for (int id : engine.watched()) {
@@ -91,6 +93,11 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
                 held = false;
             }
         };
+    }
+
+    @Override
+    public long ticked() {
+        return tickedAt;
     }
 
     @Override

@@ -45,6 +45,11 @@ public final class AudioDecoder {
         /** Called before making tables that take {@code bytes}, held until the decode ends. */
         default void reserve(long bytes) throws IOException {
         }
+
+        /** The biggest audio packet it takes. */
+        default long maxPacketBytes() {
+            return MAX_PACKET_BYTES;
+        }
     }
 
     static Pcm decode(Path file) throws IOException {
@@ -135,30 +140,46 @@ public final class AudioDecoder {
         Block block = new Block(dsp);
         try {
             if (!feed(sync, in) || sync.pageout(page) != 1) throw new IOException("not an Ogg file");
-            stream.init(page.serialno());
+            int serial = page.serialno();
+            stream.init(serial);
             if (stream.pagein(page) < 0 || stream.packetout(packet) != 1) throw new IOException("broken Ogg header");
             Ident ident = Ident.of(packet);
             if (ident == null || info.synthesis_headerin(comment, packet) < 0) throw new IOException("not an Ogg Vorbis file");
             check(info.channels, info.rate);
             int headers = 1;
             long headerBytes = READ;
+            boolean skipping = false; // inside a comment header of many pages
             while (headers < 3) {
                 pcmOut.check();
                 int result = sync.pageout(page);
                 if (result == 0) {
                     // a header packet is assembled whole before it's checked: bound what that can take
                     if ((headerBytes += READ) > MAX_HEADER_BYTES) throw new IOException("Vorbis headers too big");
-                    pcmOut.reserve(READ);
+                    if (!skipping) pcmOut.reserve(READ);
                     if (!feed(sync, in)) throw new IOException("Ogg file ends inside its headers");
                 } else if (result == 1) {
+                    if (page.serialno() != serial) continue;
+                    // cover art in the comments: those pages are passed over, not put together
+                    if (headers == 1 && (skipping ? continued(page) : !continued(page) && isComment(page.body_base, page.body, page.body_len))
+                            && !endsPacket(page)) {
+                        skipping = true;
+                        continue;
+                    }
+                    if (skipping) {
+                        if (!continued(page)) throw new IOException("broken Vorbis header");
+                        skipping = false;
+                        stream.reset(); // so it leaves out the end of what it hasn't seen the start of
+                        if (info.synthesis_headerin(comment, NO_COMMENTS.get()) < 0) throw new IOException("broken Vorbis header");
+                        headers++;
+                    }
                     stream.pagein(page);
                     while (headers < 3) {
                         int r = stream.packetout(packet);
                         if (r == 0) break;
                         if (r < 0) throw new IOException("broken Vorbis header");
-                        checkComment(packet); // any header packet that says it's comments
-                        pcmOut.reserve(checkSetup(packet, ident)); // and any that says it's the setup
-                        if (info.synthesis_headerin(comment, packet) < 0) throw new IOException("broken Vorbis header");
+                        pcmOut.reserve(checkSetup(packet, ident)); // any header packet that says it's the setup
+                        boolean comments = isComment(packet.packet_base, packet.packet, packet.bytes);
+                        if (info.synthesis_headerin(comment, comments ? NO_COMMENTS.get() : packet) < 0) throw new IOException("broken Vorbis header");
                         headers++;
                     }
                 }
@@ -172,6 +193,8 @@ public final class AudioDecoder {
             float[] mixed = new float[READ];
             boolean ended = false;
             long pending = 0;
+            long maxPacket = pcmOut.maxPacketBytes();
+            pcmOut.reserve(maxPacket + 2 * MAX_PAGE_BODY); // the packet, the page it ends on and the one being read
             while (!ended) {
                 pcmOut.check();
                 int result = sync.pageout(page);
@@ -181,7 +204,7 @@ public final class AudioDecoder {
                     // JOrbis assembles a packet whole, however many pages it spans: bound what one can take. The last
                     // page may also hold the start of the next packet, so one page more is allowed here; the packet
                     // itself is held to the limit exactly once it's out.
-                    if ((pending += page.body_len) > MAX_PACKET_BYTES + MAX_PAGE_BODY) throw new IOException("Vorbis packet too big");
+                    if ((pending += page.body_len) > maxPacket + MAX_PAGE_BODY) throw new IOException("Vorbis packet too big");
                     stream.pagein(page);
                     while (true) {
                         int r = stream.packetout(packet);
@@ -189,7 +212,7 @@ public final class AudioDecoder {
                         pending = 0;
                         if (r < 0) continue; // a gap in the data: carry on from the next good packet
                         // the page count above misses up to a page that started this packet: the packet itself too
-                        if (packet.bytes > MAX_PACKET_BYTES) throw new IOException("Vorbis packet too big");
+                        if (packet.bytes > maxPacket) throw new IOException("Vorbis packet too big");
                         if (block.synthesis(packet) == 0) dsp.synthesis_blockin(block);
                         int samples;
                         while ((samples = dsp.synthesis_pcmout(pcm, index)) > 0) {
@@ -224,34 +247,34 @@ public final class AudioDecoder {
         return true;
     }
 
-    /**
-     * The Vorbis comment header's lengths, checked against the packet before JOrbis allocates what they say: a vendor
-     * string, a count of comments and each comment's length, all of which must fit in the packet.
-     */
-    static void checkComment(Packet packet) throws IOException {
-        byte[] data = packet.packet_base;
-        int at = packet.packet + 7; // type byte and "vorbis"
-        int end = packet.packet + packet.bytes;
-        if (packet.bytes < 7 || data[packet.packet] != 3) return; // not a comment header: JOrbis turns it down
-        long vendor = u32(data, at, end);
-        at += 4;
-        if (vendor > end - at) throw new IOException("broken Vorbis comment header");
-        at += (int) vendor;
-        long count = u32(data, at, end);
-        at += 4;
-        if (count > (end - at) / 4 || count > MAX_COMMENTS) throw new IOException("broken Vorbis comment header");
-        for (long i = 0; i < count; i++) {
-            long length = u32(data, at, end);
-            at += 4;
-            if (length > end - at) throw new IOException("broken Vorbis comment header");
-            at += (int) length;
-        }
+    /** What JOrbis is given for any comment header: it would copy every comment, cover art and all, and nothing reads them. */
+    private static final java.util.function.Supplier<Packet> NO_COMMENTS = () -> {
+        byte[] data = {3, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 0, 0, 0, 0, 1}; // no vendor, no comments, the framing bit
+        Packet packet = new Packet();
+        packet.packet_base = data;
+        packet.bytes = data.length;
+        return packet;
+    };
+
+    private static boolean isComment(byte[] data, int at, int length) {
+        return length >= 7 && data[at] == 3 && ascii(data, at + 1, "vorbis");
+    }
+
+    /** Whether a page starts in the middle of a packet. */
+    private static boolean continued(Page page) {
+        return (page.header_base[page.header + 5] & 1) != 0;
+    }
+
+    /** Whether a packet ends on a page: one of its segments isn't full. */
+    private static boolean endsPacket(Page page) {
+        int segments = page.header_base[page.header + 26] & 255;
+        for (int i = 0; i < segments; i++) if (page.header_base[page.header + 27 + i] != -1) return true;
+        return false;
     }
 
     /** All three Vorbis headers together: room for cover art in the comments, not for a header that eats memory. */
     static final long MAX_HEADER_BYTES = 8L << 20;
-    static final int MAX_COMMENTS = 1 << 16;
-    /** One audio packet: real ones are a few kilobytes. */
+    /** One audio packet, as on the server: real ones are a few kilobytes. */
     static final long MAX_PACKET_BYTES = 1L << 20;
     /** The most an Ogg page can carry: 255 segments of 255 bytes. */
     private static final int MAX_PAGE_BODY = 255 * 255;

@@ -133,7 +133,6 @@ class VorbisCorpusTest {
             stream.pagein(page);
             while (headers < 3 && stream.packetout(packet) == 1) {
                 if (headers++ == 0) ident = AudioDecoder.Ident.of(packet);
-                AudioDecoder.checkComment(packet);
                 most = Math.max(most, AudioDecoder.checkSetup(packet, ident));
             }
         }

@@ -391,6 +391,94 @@ class VoiceEngineTest {
     }
 
     @Test
+    void theServerIsToldWhichVoicesThereAreEveryTwoSeconds() throws Exception {
+        prepared(voice(1, 0, 0));
+        prepared(voice(2, 0, 0));
+        around.lists.clear();
+        pass(4100);
+        assertEquals(List.of(List.of(1, 2), List.of(1, 2)), around.lists);
+        // it gave up on the server for a while, which never noticed
+        engine.disconnected();
+        engine.step();
+        around.lists.clear();
+        engine.welcomed(connection);
+        engine.step();
+        assertEquals(List.of(List.of()), around.lists, "right after WELCOME");
+        speaker.plugged = false;
+        engine.step();
+        around.opener = () -> {
+            throw new IllegalStateException("no sound device");
+        };
+        around.lists.clear();
+        pass(5000);
+        assertTrue(around.lists.isEmpty(), "nothing to say while it can't play");
+    }
+
+    @Test
+    void voicesEndWhileTheGameStandsStill() throws Exception {
+        prepared(voice(1, 0, 0));
+        send(new VoiceOps.Start(1, around.server() + 250 * MS, 0));
+        pass(1000);
+        Fake.Out out = speaker.voices.getFirst();
+        around.ticked = around.nanos;
+        pass(3900);
+        assertFalse(out.closed);
+        pass(200);
+        assertTrue(out.closed, "the server goes back to voice chat soon");
+        assertFalse(speaker.closed);
+        assertEquals(List.of("PLAYING 1"), sent());
+        around.ticked = null;
+        prepared(voice(2, 0, 0));
+    }
+
+    @Test
+    void anotherChoiceOfDeviceIsTriedAtOnceWhileTheLastOneKeepsFailing() throws Exception {
+        speaker.plugged = false;
+        around.opener = () -> {
+            throw new IllegalStateException("no sound device");
+        };
+        pass(70_000);
+        sent();
+        around.opener = () -> speaker = new Fake();
+        around.device = "Headphones";
+        pass(1100);
+        assertEquals(List.of("ENGINE true"), sent());
+    }
+
+    @Test
+    void volumesAreReadHoweverTheClockCounts() throws Exception {
+        engine.disconnected();
+        engine.step();
+        around.nanos = Long.MIN_VALUE / 2; // nanoTime may be anything, also below 0
+        VoiceEngine early = new VoiceEngine(around);
+        early.welcomed(connection);
+        early.step();
+        sent();
+        early.operations(List.of(voice(1, 0, 0)), connection);
+        until("READY", () -> {
+            early.step();
+            return around.sent.contains("READY 1");
+        });
+        early.operations(List.of(new VoiceOps.Start(1, around.server() + 100 * MS, 0)), connection);
+        Runnable second = () -> {
+            for (int i = 0; i < 200; i++) {
+                around.nanos += 5 * MS;
+                early.step();
+            }
+        };
+        second.run();
+        around.volume = 0f;
+        second.run();
+        assertEquals(0f, speaker.voices.getFirst().blocks.getLast()[100]);
+        around.device = "Headphones";
+        Fake old = speaker;
+        second.run();
+        assertTrue(old.closed, "nor is the choice of device missed");
+        early.disconnected();
+        early.step();
+    }
+
+    @Test
     void aDeviceThatKeepsFailingIsTriedLessAndLess() throws Exception {
         int[] tries = {0};
         speaker.plugged = false;
@@ -406,6 +494,7 @@ class VoiceEngineTest {
 
     @Test
     void everyWelcomeIsAnsweredAndARepeatChangesNothing() throws Exception {
+        around.repeats = true;
         prepared(voice(1, 0, 0));
         engine.asked(connection);
         engine.step();
@@ -536,6 +625,7 @@ class VoiceEngineTest {
 
     @Test
     void aDisconnectMidSwitchEndsVoicesAndAnswersNobody() throws Exception {
+        around.repeats = true;
         prepared(voice(1, 0, 0));
         send(new VoiceOps.Start(1, around.server() + 250 * MS, 50));
         pass(100);

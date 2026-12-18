@@ -25,8 +25,16 @@ class VoiceTrackTest {
 
     private ClipStream decoded(int loopFrom) throws Exception {
         ClipStream stream = new ClipStream(play(1, FILE, loopFrom), source(ramp(dir, FILE)), 0).begin();
+        streams.add(stream);
         until("decoded", () -> stream.ready(0, FILE));
         return stream;
+    }
+
+    private final java.util.List<ClipStream> streams = new java.util.ArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDown() {
+        streams.forEach(ClipStream::close);
     }
 
     private static float at(long index) {

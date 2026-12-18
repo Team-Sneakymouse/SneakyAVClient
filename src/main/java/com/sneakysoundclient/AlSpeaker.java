@@ -34,6 +34,9 @@ final class AlSpeaker implements Speaker {
     /** Blocks queued ahead: 120 ms, so a slow moment doesn't break the sound. */
     static final int BUFFERS = 6;
 
+    /** One whose context couldn't be cleared from the engine's thread, the only one that touches this. No other is opened until it is. */
+    private static AlSpeaker stuck;
+
     private final long device;
     private final long context;
     private final LongPredicate setContext;
@@ -41,9 +44,11 @@ final class AlSpeaker implements Speaker {
 
     /**
      * The device called {@code name}, or the system's default for an empty name or one that isn't there, as voice chat
-     * does. Throws {@link IllegalStateException} if there's none, or it can't do what's needed.
+     * does. Throws {@link IllegalStateException} if there's none, it can't do what's needed, or the last one isn't let
+     * go of yet.
      */
     static AlSpeaker open(String name) {
+        if (!freed()) throw new IllegalStateException("the last sound device can't be let go of");
         long device = name.isEmpty() ? 0 : alcOpenDevice(name);
         if (device == 0) {
             if (!name.isEmpty()) SneakySoundClient.LOGGER.info("No sound device called {}: voices play on the default one", name);
@@ -86,13 +91,21 @@ final class AlSpeaker implements Speaker {
     private void release(boolean current) {
         AL.setCurrentThread(null);
         if (current && !setContext.test(0)) {
-            // it's still this thread's: left as it is, rather than pulled out from under it
-            SneakySoundClient.LOGGER.warn("Couldn't let go of the voices' sound context: it stays open");
+            // it's still this thread's: kept, rather than pulled out from under it, until that works
+            if (stuck != this) SneakySoundClient.LOGGER.warn("Couldn't let go of the voices' sound context yet");
+            stuck = this;
             return;
         }
+        if (stuck == this) stuck = null;
         if (context != 0) alcDestroyContext(context);
         if (!alcCloseDevice(device)) SneakySoundClient.LOGGER.warn("Couldn't close the voices' sound device");
         ALC.setCapabilities(null);
+    }
+
+    /** Tries again to let go of a speaker that was closed and couldn't be. False if it still can't. */
+    static boolean freed() {
+        if (stuck != null) stuck.release(true);
+        return stuck == null;
     }
 
     private static void check(String what) {

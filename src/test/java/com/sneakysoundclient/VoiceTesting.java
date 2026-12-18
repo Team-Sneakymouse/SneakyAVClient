@@ -75,6 +75,17 @@ final class VoiceTesting {
         }
     }
 
+    /** The numbers in an ENGINE. */
+    static List<Integer> voices(byte[] engine) {
+        ByteBuffer in = ByteBuffer.wrap(engine);
+        in.position(2);
+        in.position(4 + in.getShort());
+        List<Integer> voices = new ArrayList<>();
+        for (int n = in.get(); n > 0; n--) voices.add(in.getInt());
+        if (in.hasRemaining()) throw new IllegalStateException(in.remaining() + " bytes left over");
+        return voices;
+    }
+
     /** An engine's surroundings on a clock the test moves; the server's clock is {@link #OFFSET} ahead of it. */
     static final class Around implements VoiceEngine.Surroundings {
         static final long OFFSET = 5_000_000_000_000L;
@@ -83,6 +94,13 @@ final class VoiceTesting {
         boolean synced = true;
         float volume = 1f;
         final List<String> sent = new ArrayList<>();
+        /** The voices each ENGINE named. */
+        final List<List<Integer>> lists = new ArrayList<>();
+        /** Whether {@link #sent} has an ENGINE that says what the last one did, too. */
+        boolean repeats;
+        private String engine;
+        /** When the game ran a tick, if it stands still. */
+        Long ticked;
         /** The player's choice of device; null for no voice chat. */
         volatile String device = "";
         java.util.function.Supplier<Speaker> opener;
@@ -119,12 +137,24 @@ final class VoiceTesting {
 
         @Override
         public synchronized void send(Object connection, byte[] message) {
-            sent.add(text(message));
+            String text = text(message);
+            if (message[0] == SneakySoundClient.ENGINE) {
+                boolean again = text.equals(engine);
+                engine = text;
+                lists.add(voices(message));
+                if (again && !repeats) return;
+            }
+            sent.add(text);
         }
 
         @Override
         public long nanoTime() {
             return nanos;
+        }
+
+        @Override
+        public long ticked() {
+            return ticked == null ? nanos : ticked;
         }
 
         long server() {

@@ -23,6 +23,7 @@ import static com.sneakysoundclient.VoiceTesting.ramp;
 import static com.sneakysoundclient.VoiceTesting.sample;
 import static com.sneakysoundclient.VoiceTesting.until;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -174,6 +175,37 @@ class AlSpeakerTest {
             ALC10.alcDestroyContext(context);
             ALC10.alcCloseDevice(theirs);
             ALC.setCapabilities(null);
+        }
+    }
+
+    @Test
+    void aContextThatCantBeClearedIsKeptUntilItCanBe() {
+        engine.disconnected();
+        engine.step();
+        boolean[] works = {false};
+        java.util.function.LongPredicate setContext = c -> (c != 0 || works[0]) && EXTThreadLocalContext.alcSetThreadContext(c);
+        for (boolean setUp : new boolean[] {true, false}) { // closed after it worked, or made and then no use
+            works[0] = false;
+            long ours = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
+            if (setUp) {
+                new AlSpeaker(ours, attributes, setContext).close();
+            } else {
+                assertThrows(IllegalStateException.class, () -> new AlSpeaker(ours, attributes, c -> {
+                    boolean done = setContext.test(c);
+                    if (c != 0) { // an error the setting up finds
+                        org.lwjgl.openal.AL.setCurrentThread(org.lwjgl.openal.AL.createCapabilities(ALC.createCapabilities(ours)));
+                        org.lwjgl.openal.AL10.alDistanceModel(-1);
+                    }
+                    return done;
+                }));
+            }
+            assertTrue(EXTThreadLocalContext.alcGetThreadContext() != 0, "still this thread's");
+            assertFalse(AlSpeaker.freed());
+            assertTrue(assertThrows(IllegalStateException.class, () -> AlSpeaker.open("")).getMessage().contains("let go"), "no other device meanwhile");
+            works[0] = true;
+            assertTrue(AlSpeaker.freed());
+            assertEquals(0, EXTThreadLocalContext.alcGetThreadContext());
+            assertTrue(AlSpeaker.freed(), "once");
         }
     }
 
