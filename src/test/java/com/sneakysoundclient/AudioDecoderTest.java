@@ -169,6 +169,13 @@ class AudioDecoderTest {
     }
 
     @Test
+    void thePlayableLimitsAreTheProtocols() {
+        // the server's Playable: they change together, with the protocol
+        assertEquals(List.of(8_000, 192_000, 8, 600),
+                List.of(AudioDecoder.MIN_RATE, AudioDecoder.MAX_RATE, AudioDecoder.MAX_CHANNELS, AudioDecoder.MAX_SECONDS));
+    }
+
+    @Test
     void aPacketUnderTheLimitWhoseLastPageStartsTheNextDecodes(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
         // 1,045,445 bytes of packet, and 59,925 of the next on its last page: the pages since it began add up to more
         // than 1 MiB, the packet itself doesn't

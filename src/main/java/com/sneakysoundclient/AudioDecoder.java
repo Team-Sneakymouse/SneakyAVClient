@@ -29,7 +29,11 @@ import java.util.function.BooleanSupplier;
 public final class AudioDecoder {
 
     public static final int RATE = 48_000;
-    /** The server's own default limit (audio.max-seconds). */
+    /*
+     * What this mod plays: the protocol's limits. The server's Playable has the same four values and refuses other files
+     * too, so it never offers one this would refuse; they change together, with the protocol.
+     */
+    /** The longest track (the server's audio.max-seconds may be lower, never higher). */
     static final int MAX_SECONDS = 600;
     static final int MIN_RATE = 8_000;
     static final int MAX_RATE = 192_000;
