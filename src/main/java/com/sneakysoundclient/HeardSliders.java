@@ -1,12 +1,13 @@
 package com.sneakysoundclient;
 
-import com.sneakysoundclient.voice.VoiceChat;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Collection;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -16,13 +17,12 @@ import java.util.regex.Pattern;
 /**
  * The sliders this player has heard something on. The Server sounds tab lists no other, so a sound someone else heard
  * first is no spoiler here. Only their ids are kept, in config/sneakysoundclient-heard-sliders.txt: the menu shows one
- * whenever the server has it, and nothing of one it no longer has. {@link #heard} and {@link #add} may be called from
- * any thread, the rest is the client thread's.
+ * whenever the server has it, and nothing of one it no longer has. Voice chat says what it plays
+ * by its event, this mod's own voices by theirs. {@link #heard} and {@link #add} may be called from any thread, the rest
+ * is the client thread's.
  */
 final class HeardSliders {
 
-    /** Voice chat's level for a slider nothing came in on for a moment. */
-    private static final double SILENT_DB = -127;
     /** Simple Voice Chat's rule for a category's id: nothing else a server sends is kept. */
     private static final Pattern ID = Pattern.compile("[a-z_]{1,16}");
     /** More ids than any server has, so one can't fill the file. Once there are as many, every slider is listed. */
@@ -40,13 +40,16 @@ final class HeardSliders {
     private volatile boolean changed;
     private long retryAt;
     private boolean failed;
+    /** False when the file is there and couldn't be read: writing would lose what it holds. */
+    private boolean readable = true;
 
     HeardSliders(Path file) {
         this.file = file;
         try {
-            if (Files.exists(file)) Files.readAllLines(file).stream().map(String::trim).filter(id -> ID.matcher(id).matches()).limit(MOST).forEach(ids::add);
+            if (Files.exists(file)) Files.readAllLines(file, StandardCharsets.ISO_8859_1).stream().map(String::trim).filter(id -> ID.matcher(id).matches()).limit(MOST).forEach(ids::add);
         } catch (IOException e) {
-            SneakySoundClient.LOGGER.warn("Couldn't read {}: {}", file, e.toString());
+            SneakySoundClient.LOGGER.warn("Couldn't read {}, so it stays as it is: {}", file, e.toString());
+            readable = false;
         }
     }
 
@@ -58,29 +61,22 @@ final class HeardSliders {
         return ids.contains(slider) || ids.size() >= MOST;
     }
 
+    /** Sound on this slider reached the player. Called for every bit of it. */
     void add(String slider) {
-        if (ids.size() < MOST && ID.matcher(slider).matches() && ids.add(slider)) changed = true;
+        if (!heard(slider) && ids.size() < MOST && ID.matcher(slider).matches() && ids.add(slider)) changed = true;
     }
 
-    /** Every client tick in a world: what voice chat is playing. What this mod plays itself comes through {@link #add}. */
-    void tick(VoiceChat voice, long now) {
-        if (voice.categoryLevels()) {
-            for (String slider : voice.categories()) {
-                if (!heard(slider) && voice.categoryLevel(slider) > SILENT_DB) add(slider);
-            }
-        }
-        if (changed && (!failed || now - retryAt >= 0)) save(now);
+    /** Every client tick, and with {@code now} null when there may be no other: writes what is new. */
+    void save(Long now) {
+        if (changed && readable && (now == null || !failed || now - retryAt >= 0)) write(now == null ? 0 : now);
     }
 
-    /** Those of {@code sounds} to list: all of them with a voice chat that can't say what it plays. */
-    List<MixerModel.Sound> among(List<MixerModel.Sound> sounds, VoiceChat voice) {
-        if (!voice.categoryLevels()) return sounds;
-        // "Everything else" isn't a slider of the server's
-        List<String> servers = voice.categories();
-        return sounds.stream().filter(sound -> heard(sound.id()) || !servers.contains(sound.id())).toList();
+    /** Those of {@code sounds} to list: the ones heard, and "Everything else", which isn't one of the server's {@code sliders}. */
+    List<MixerModel.Sound> among(List<MixerModel.Sound> sounds, Collection<String> sliders) {
+        return sounds.stream().filter(sound -> heard(sound.id()) || !sliders.contains(sound.id())).toList();
     }
 
-    private void save(long now) {
+    private void write(long now) {
         changed = false;
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         try {

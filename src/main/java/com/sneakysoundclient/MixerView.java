@@ -132,7 +132,7 @@ final class MixerView {
     private List<Row> build(List<VoiceChat.Account> accounts) {
         long now = System.nanoTime();
         if (!players) {
-            List<MixerModel.Sound> sounds = HeardSliders.live().among(voice.sounds(), voice);
+            List<MixerModel.Sound> sounds = HeardSliders.live().among(voice.sounds(), voice.categories());
             if (only()) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
             return MixerModel.sounds(sounds, filter, COLLAPSED);
         }

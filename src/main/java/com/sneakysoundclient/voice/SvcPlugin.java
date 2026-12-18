@@ -10,6 +10,7 @@ import de.maxhenkel.voicechat.api.events.ClientSoundEvent;
 import de.maxhenkel.voicechat.api.events.ClientVoicechatConnectionEvent;
 import de.maxhenkel.voicechat.api.events.ClientVoicechatInitializationEvent;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
+import de.maxhenkel.voicechat.api.events.OpenALSoundEvent;
 
 import java.util.function.Consumer;
 
@@ -36,6 +37,10 @@ public final class SvcPlugin implements VoicechatPlugin {
         registration.registerEvent(ClientVoicechatConnectionEvent.class, e -> {
             connected = e.isConnected();
             if (e.isConnected()) install(e.getVoicechat());
+        });
+        // Every bit of sound voice chat plays, on its sound threads
+        registration.registerEvent(OpenALSoundEvent.Post.class, e -> {
+            if (e.getCategory() != null) SneakySoundClient.heard(e.getCategory());
         });
         // Own mic PCM, 960 samples per 20 ms, as SVC is about to send it. Read only: the frame is not modified. SVC
         // calls listeners highest priority first and stops at the first that cancels: at the lowest priority we see

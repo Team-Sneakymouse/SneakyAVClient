@@ -108,6 +108,7 @@ public final class SneakySoundClient implements ClientModInitializer {
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             MixerVolumes.flush();
+            HeardSliders.live().save(null);
             Config.saveKaraokeLatency();
             VOICES_ENGINE.end();
             cache.close();
@@ -118,15 +119,18 @@ public final class SneakySoundClient implements ClientModInitializer {
             VoiceChat voice = VoiceChat.get();
             if (voice == null) return;
             boolean theirs = voice.isOwnScreen(client.gui.screen());
-            if (client.player != null) {
-                MixerVolumes.tick(theirs);
-                HeardSliders.live().tick(voice, System.nanoTime());
-            }
+            if (client.player != null) MixerVolumes.tick(theirs);
+            HeardSliders.live().save(System.nanoTime());
             if (AudioScreen.RETURN.closed(client.gui.screen(), theirs) && client.player != null) client.gui.setScreen(new AudioScreen());
         });
         if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());
         AudioKey.register();
         VOICES_ENGINE.begin();
+    }
+
+    /** Sound on a server's slider reached the player. Any thread. */
+    public static void heard(String slider) {
+        HeardSliders.live().add(slider);
     }
 
     /** Whether this server has the plugin and has answered. */
