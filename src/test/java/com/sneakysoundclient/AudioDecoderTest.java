@@ -115,12 +115,14 @@ class AudioDecoderTest {
         // 3.3 KB asking JOrbis for 256 codebooks of 16.7M entries (17 GB): without the check, a 1 GiB heap runs out
         // 581 bytes whose one residue table (79,507 rows) passes on its own, but 64 modes on a mapping of 16 submaps make
         // JOrbis build it 1,024 times: plain JOrbis runs a 1 GiB heap out in synthesis_init
-        for (String name : List.of("/hostile-codebooks.ogg", "/hostile-residue.ogg", "/hostile-copies.ogg")) {
+        // and the same with 3 channels and coupling, read with JOrbis's channel width (1 bit, not the spec's 2)
+        for (String name : List.of("/hostile-codebooks.ogg", "/hostile-residue.ogg", "/hostile-copies.ogg", "/hostile-copies3.ogg")) {
             Path file = Path.of(getClass().getResource(name).toURI());
             long before = Pcm.held();
             long t = System.nanoTime();
             IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
             assertTrue(e.getMessage().contains("too big"), name + ": " + e.getMessage());
+            if (name.contains("copies")) assertEquals("Vorbis tables too big", e.getMessage(), name);
             assertTrue(System.nanoTime() - t < 1_000_000_000L);
             assertEquals(before, Pcm.held());
         }

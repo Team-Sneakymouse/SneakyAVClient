@@ -360,7 +360,9 @@ public final class AudioDecoder {
         int mappings = in.read(6) + 1;
         int[][] submapFloors = new int[mappings][];
         int[][] submapResidues = new int[mappings][];
-        int channelBits = ilog(ident.channels() - 1);
+        // the width JOrbis reads coupling channels in (its Util.ilog2: floor(log2(channels))), not the spec's
+        // ilog(channels - 1): they differ for 3, 5, 6 and 7 channels, and this must read the header as JOrbis will
+        int channelBits = 31 - Integer.numberOfLeadingZeros(ident.channels());
         for (int i = 0; i < mappings; i++) {
             if (in.read(16) != 0) throw new IOException("broken Vorbis mapping");
             int submaps = in.read(1) == 1 ? in.read(4) + 1 : 1;
