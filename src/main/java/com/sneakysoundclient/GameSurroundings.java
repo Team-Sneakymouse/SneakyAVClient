@@ -101,6 +101,16 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
     }
 
     @Override
+    public boolean metering() {
+        return Meters.watched;
+    }
+
+    @Override
+    public void heard(String slider, float peak, long atNanos) {
+        Meters.LIVE.add(Meters.sound(slider), peak, atNanos);
+    }
+
+    @Override
     public long ticked() {
         return tickedAt;
     }

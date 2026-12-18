@@ -80,6 +80,15 @@ final class VoiceEngine {
 
         ClipStream.Source file(String hash);
 
+        /** Whether anyone is looking at the meters: nothing is worked out for them otherwise. */
+        default boolean metering() {
+            return false;
+        }
+
+        /** A block of a voice on {@code slider}, heard at {@code atNanos} with this peak (1 is full scale). */
+        default void heard(String slider, float peak, long atNanos) {
+        }
+
         void send(Object connection, byte[] message);
 
         /** When the game last ran a tick, by {@link #nanoTime}: while it stands still nothing is sent. */
@@ -197,6 +206,8 @@ final class VoiceEngine {
     private final Map<String, Float> volumes = new HashMap<>();
     private long volumesAt;
     private final float[] block = new float[VoiceTrack.BLOCK];
+    /** The listener as of this step, or null. */
+    private float[] ears;
 
     VoiceEngine(Surroundings around) {
         this.around = around;
@@ -560,6 +571,7 @@ final class VoiceEngine {
             volumesAt = around.nanoTime();
         }
         float[] listener = around.listener();
+        ears = listener;
         if (listener != null) speaker.listener(listener);
         for (Voice voice : List.copyOf(voices.values())) {
             boolean on = false;
@@ -667,8 +679,34 @@ final class VoiceEngine {
                 return;
             }
             voice.out.queue(block);
+            if (heard && around.metering()) meter(voice);
             voice.nextFrame += VoiceTrack.BLOCK;
         }
+    }
+
+    /** What the block just queued will be heard as: nothing of it out of range, which counts as not arriving. */
+    private void meter(Voice voice) {
+        float near = nearness(voice);
+        if (near <= 0) return;
+        float peak = 0;
+        for (float sample : block) peak = Math.max(peak, Math.abs(sample));
+        around.heard(voice.play.slider(), peak * voice.outGain * near, Speaker.nanos(voice.nextFrame) - deviceOffset);
+    }
+
+    /** How much distance leaves of it, as the speaker does it: in a straight line to nothing at its range. */
+    private float nearness(Voice voice) {
+        VoiceOps.Place place = voice.place;
+        if (place.kind() == VoiceOps.Place.Kind.FLAT || ears == null || !(place.range() > 0)) return 1f;
+        double x = place.x(), y = place.y(), z = place.z();
+        if (place.kind() == VoiceOps.Place.Kind.ENTITY) {
+            Moving m = entities.get(place.entity());
+            if (m == null) return 0f;
+            x = m.x;
+            y = m.y;
+            z = m.z;
+        }
+        double distance = Math.sqrt((x - ears[0]) * (x - ears[0]) + (y - ears[1]) * (y - ears[1]) + (z - ears[2]) * (z - ears[2]));
+        return (float) Math.max(0, 1 - distance / place.range());
     }
 
     /** Puts a voice where it's heard from. False if that isn't known: an entity that was never here. */

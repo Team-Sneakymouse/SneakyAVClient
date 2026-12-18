@@ -100,6 +100,9 @@ public final class SvcReflection implements VoiceChat {
     private record Talking(Method client, Method cache, Method talking) {
     }
 
+    private record Levels(Method client, Method cache, Method player, Method category) {
+    }
+
     private final Part<Setting> setup;
     private final Part<Setting> devices;
     private final Map<Page, Part<Constructor<?>>> screens = new EnumMap<>(Page.class);
@@ -111,6 +114,8 @@ public final class SvcReflection implements VoiceChat {
     private final Part<Range> range;
     private final Part<Group> group;
     private final Part<Talking> talking;
+    private final Part<Levels> levels;
+    private final Part<Setting> overall;
 
     public SvcReflection() {
         this(name -> Class.forName(name, false, SvcReflection.class.getClassLoader()));
@@ -173,6 +178,12 @@ public final class SvcReflection implements VoiceChat {
         talking = new Part<>("talking state", () -> new Talking(clientManager.get().getMethod("getClient"),
                 clientVoicechat.get().getMethod("getTalkCache"),
                 type.apply("voice.client.TalkCache").get().getMethod("isTalking", UUID.class)));
+        levels = new Part<>("sound levels", () -> {
+            Class<?> cache = type.apply("voice.client.TalkCache").get();
+            return new Levels(clientManager.get().getMethod("getClient"), clientVoicechat.get().getMethod("getTalkCache"),
+                    cache.getMethod("getPlayerAudioLevel", UUID.class), cache.getMethod("getCategoryAudioLevel", String.class));
+        });
+        overall = new Part<>("overall volume", () -> setting(type, "getDouble", double.class));
     }
 
     private static Setting setting(Function<String, Lookup<Class<?>>> type, String getter, Class<?> value)
@@ -360,5 +371,31 @@ public final class SvcReflection implements VoiceChat {
             Object client = t.client.invoke(null);
             return client != null && (Boolean) t.talking.invoke(t.cache.invoke(client), player);
         });
+    }
+
+    @Override
+    public double playerLevel(UUID player) {
+        return level((l, cache) -> (Double) l.player.invoke(cache, player));
+    }
+
+    @Override
+    public double categoryLevel(String category) {
+        return level((l, cache) -> (Double) l.category.invoke(cache, category));
+    }
+
+    private interface Level {
+        double of(Levels levels, Object cache) throws ReflectiveOperationException;
+    }
+
+    private double level(Level level) {
+        return levels.call(-127.0, l -> {
+            Object client = l.client.invoke(null);
+            return client == null ? -127.0 : level.of(l, l.cache.invoke(client));
+        });
+    }
+
+    @Override
+    public double overallVolume() {
+        return overall.call(1.0, s -> (Double) s.read.invoke(s.config.invoke(s.api.invoke(null)), "voice_chat_volume", 1.0));
     }
 }

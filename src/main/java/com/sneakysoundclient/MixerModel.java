@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.ToIntFunction;
 
 /** What the mixer screen lists, in order. No Minecraft classes here, so it can be tested alone. */
 public final class MixerModel {
@@ -126,6 +127,11 @@ public final class MixerModel {
      * shows every match, whatever is collapsed, and only the groups that have one.
      */
     public static List<Row> sounds(List<Sound> sounds, String filter, Set<String> collapsed) {
+        return sounds(sounds, filter, collapsed, false);
+    }
+
+    /** With {@code onlyThese}, the sounds given are all there is to show: a group without one isn't there at all. */
+    public static List<Row> sounds(List<Sound> sounds, String filter, Set<String> collapsed, boolean onlyThese) {
         String wanted = filter.toLowerCase(Locale.ROOT).trim();
         Map<Group, List<Row>> groups = new EnumMap<>(Group.class);
         for (Group group : Group.values()) groups.put(group, new ArrayList<>());
@@ -137,7 +143,7 @@ public final class MixerModel {
         }
         List<Row> rows = new ArrayList<>();
         groups.forEach((group, members) -> {
-            if (members.isEmpty() && (group.none.isEmpty() || !wanted.isEmpty())) return;
+            if (members.isEmpty() && (onlyThese || group.none.isEmpty() || !wanted.isEmpty())) return;
             boolean closed = wanted.isEmpty() && collapsed.contains(group.key());
             rows.add(new Header(group.key(), group.title, members.size(), closed, group.mix()));
             if (closed) return;
@@ -154,6 +160,27 @@ public final class MixerModel {
             if (group.prefix != null && (id.equals(group.prefix) || id.startsWith(group.prefix + "_"))) return group;
         }
         return Group.OTHER;
+    }
+
+    /**
+     * A player's row in {@code room} pixels: the character's name, then the account's in parentheses, if it is another.
+     * The character's name is cut short first; the account's only when even a few letters of the other don't fit.
+     * Returns the two as they are to be drawn, the second empty without an account to add.
+     */
+    static String[] names(String title, String account, int room, int gap, ToIntFunction<String> width) {
+        if (account.isEmpty()) return new String[] {cut(title, room, width), ""};
+        String added = "(" + account + ")";
+        int least = Math.min(width.applyAsInt(title), width.applyAsInt("abc..."));
+        if (width.applyAsInt(added) + gap + least > room) added = cut(added, Math.max(0, room - gap - least), width);
+        return new String[] {cut(title, room - gap - width.applyAsInt(added), width), added};
+    }
+
+    /** As much of {@code text} as fits in {@code room}, ending in "..." when that isn't all of it. */
+    private static String cut(String text, int room, ToIntFunction<String> width) {
+        if (width.applyAsInt(text) <= room) return text;
+        int end = text.length();
+        while (end > 0 && width.applyAsInt(text.substring(0, end) + "...") > room) end = text.offsetByCodePoints(end, -1);
+        return end == 0 ? "" : text.substring(0, end) + "...";
     }
 
     private static Entry entry(Person person) {

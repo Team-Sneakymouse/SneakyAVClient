@@ -13,8 +13,10 @@ import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.player.PlayerSkin;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -30,7 +32,9 @@ import java.util.UUID;
  */
 final class MixerView {
 
-    private static final int ROW = 20, SLIDER_HEIGHT = 14, FACE = 12, SCROLLBAR = 4, MUTE = 40;
+    /** A slider is its setting over a meter of what is heard from the row. */
+    private static final int ROW = 20, SETTING = 12, METER = 3, SLIDER_HEIGHT = SETTING + METER, FACE = 12, SCROLLBAR = 4, MUTE = 40;
+    private static final int LEVEL = 0xFF4FC3F7, LEVEL_TRACK = 0xFF0C1418;
     private static final int WHITE = 0xFFFFFFFF, DIM = 0xFFA0A0A0, TALKING = 0xFF55FF55;
     static final int PANEL = 0xB0101010;
     private static final int HEADER = 0xC0303844, HOVER = 0x30FFFFFF;
@@ -45,6 +49,8 @@ final class MixerView {
 
     // Kept for the session, like Simple Voice Chat's own screen does
     private static final Set<String> COLLAPSED = new HashSet<>();
+    /** "Heard now": only the players and sounds there is sound from. */
+    static boolean heardOnly;
 
     private final Minecraft minecraft = Minecraft.getInstance();
     private final Font font = minecraft.font;
@@ -54,6 +60,8 @@ final class MixerView {
     private String filter = "";
     private double scroll;
     private List<Row> rows = List.of();
+    /** What the rows were last built for. */
+    private String built;
     /** The row whose slider the mouse is dragging: an entry, or a group's header. */
     private Row dragging;
     /** Its volume when the drag began. */
@@ -76,12 +84,18 @@ final class MixerView {
     }
 
     private List<Row> build() {
-        if (!players) return MixerModel.sounds(voice.sounds(), filter, COLLAPSED);
+        long now = System.nanoTime();
+        if (!players) {
+            List<MixerModel.Sound> sounds = voice.sounds();
+            if (heardOnly) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
+            return MixerModel.sounds(sounds, filter, COLLAPSED, heardOnly);
+        }
         ClientPacketListener connection = minecraft.getConnection();
         double range = voice.range();
         UUID ownGroup = voice.ownGroup();
         List<MixerModel.Person> people = new ArrayList<>();
         for (VoiceChat.Account account : voice.players()) {
+            if (heardOnly && !Meters.LIVE.heard(Meters.player(account.id()), now)) continue;
             PlayerInfo info = connection == null ? null : connection.getPlayerInfo(account.id());
             Component shown = info == null ? null : info.getTabListDisplayName();
             boolean near = MixerModel.near(distance(account.id()), range, account.group(), ownGroup);
@@ -102,7 +116,11 @@ final class MixerView {
     }
 
     void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
-        rows = build();
+        // A row under the mouse's hand stays where it is: the list isn't rebuilt while one of its controls is pointed at
+        // or dragged, unless the search or the toggle changed
+        String wanted = heardOnly + " " + filter;
+        if (!(heardOnly && wanted.equals(built) && (dragging != null || onControls(mouseX, mouseY)))) rows = build();
+        built = wanted;
         scroll = Math.clamp(scroll, 0, maxScroll());
 
         graphics.fill(left, top, right, bottom, PANEL);
@@ -143,7 +161,7 @@ final class MixerView {
         if (header.mix() != null) {
             double volume = MixerVolumes.get(header);
             mute(graphics, y, volume);
-            slider(graphics, y, volume, null);
+            slider(graphics, y, volume, null, groupLevel(header.mix()));
         }
     }
 
@@ -161,38 +179,60 @@ final class MixerView {
         boolean talking = false;
         if (entry.player() != null) {
             PlayerInfo info = minecraft.getConnection() == null ? null : minecraft.getConnection().getPlayerInfo(entry.player());
-            if (info != null) PlayerFaceExtractor.extractRenderState(graphics, info.getSkin(), textX, y + (ROW - FACE) / 2, FACE);
+            // the default head for someone the server doesn't list, so the names still line up
+            PlayerSkin skin = info == null ? DefaultPlayerSkin.get(entry.player()) : info.getSkin();
+            PlayerFaceExtractor.extractRenderState(graphics, skin, textX, y + (ROW - FACE) / 2, FACE);
             textX += FACE + 5;
             talking = voice.talking(entry.player());
         }
         int room = muteX() - 6 - textX;
-        String title = font.plainSubstrByWidth(entry.title(), room);
-        graphics.text(font, title, textX, y + 6, talking ? TALKING : WHITE);
-        int used = font.width(title) + 6;
-        if (!entry.subtitle().isEmpty() && room - used > 20) {
-            graphics.text(font, font.plainSubstrByWidth(entry.subtitle(), room - used), textX + used, y + 6, DIM);
+        if (entry.player() != null) {
+            String[] names = MixerModel.names(entry.title(), entry.subtitle(), room, 4, font::width);
+            graphics.text(font, names[0], textX, y + 6, talking ? TALKING : WHITE);
+            graphics.text(font, names[1], textX + font.width(names[0]) + 4, y + 6, DIM);
+        } else {
+            String title = font.plainSubstrByWidth(entry.title(), room);
+            graphics.text(font, title, textX, y + 6, WHITE);
+            int used = font.width(title) + 6;
+            if (!entry.subtitle().isEmpty() && room - used > 20) {
+                graphics.text(font, font.plainSubstrByWidth(entry.subtitle(), room - used), textX + used, y + 6, DIM);
+            }
         }
         double volume = MixerVolumes.get(entry);
         mute(graphics, y, volume);
-        slider(graphics, y, volume, entry.mix() == null ? null : MixerVolumes.heard(entry));
+        String key = entry.player() != null ? Meters.player(entry.player()) : Meters.sound(entry.sound());
+        slider(graphics, y, volume, entry.mix() == null ? null : MixerVolumes.heard(entry), Meters.LIVE.level(key, System.nanoTime()));
+    }
+
+    /** A group's sounds together: the loudest of them, listed or not. */
+    private double groupLevel(String mix) {
+        long now = System.nanoTime();
+        double level = 0;
+        for (String slider : voice.categories()) {
+            if (mix.equals(MixerModel.group(slider).mix())) level = Math.max(level, Meters.LIVE.level(Meters.sound(slider), now));
+        }
+        return level;
     }
 
     /** {@code heard} is what a share of a group's volume comes to, shown beside the share when they differ. */
-    private void slider(GuiGraphicsExtractor graphics, int y, double volume, Double heard) {
+    private void slider(GuiGraphicsExtractor graphics, int y, double volume, Double heard, double level) {
         int sliderX = sliderX();
         int sliderY = y + (ROW - SLIDER_HEIGHT) / 2;
         int filled = (int) Math.round(sliderWidth * Math.clamp(volume / GroupVolumes.MAX, 0, 1));
-        graphics.fill(sliderX, sliderY, sliderX + sliderWidth, sliderY + SLIDER_HEIGHT, TRACK);
-        graphics.fill(sliderX, sliderY, sliderX + filled, sliderY + SLIDER_HEIGHT, volume > 1 ? BOOST : FILL);
-        if (volume <= 0) graphics.fill(sliderX, sliderY, sliderX + sliderWidth, sliderY + SLIDER_HEIGHT, MUTED);
+        graphics.fill(sliderX, sliderY, sliderX + sliderWidth, sliderY + SETTING, TRACK);
+        graphics.fill(sliderX, sliderY, sliderX + filled, sliderY + SETTING, volume > 1 ? BOOST : FILL);
+        if (volume <= 0) graphics.fill(sliderX, sliderY, sliderX + sliderWidth, sliderY + SETTING, MUTED);
+        int meterY = sliderY + SETTING;
+        graphics.fill(sliderX, meterY, sliderX + sliderWidth, meterY + METER, LEVEL_TRACK);
+        graphics.fill(sliderX, meterY, sliderX + (int) Math.round(sliderWidth * level), meterY + METER, LEVEL);
         // The mark at 100%, where a drag snaps
         int normal = sliderX + (int) Math.round(sliderWidth / GroupVolumes.MAX);
-        graphics.fill(normal, sliderY, normal + 1, sliderY + SLIDER_HEIGHT, 0x80FFFFFF);
+        graphics.fill(normal, sliderY, normal + 1, sliderY + SETTING, 0x80FFFFFF);
         String label = volume <= 0 ? "Muted" : percent(volume);
         if (volume > 0 && heard != null && Math.round(heard * 100) != Math.round(volume * 100)) {
             label += heard <= 0 ? " (muted)" : " (" + percent(heard) + ")";
         }
-        graphics.centeredText(font, label, sliderX + sliderWidth / 2, sliderY + 3, WHITE);
+        graphics.centeredText(font, label, sliderX + sliderWidth / 2, sliderY + 2, WHITE);
     }
 
     private static String percent(double volume) {
@@ -209,6 +249,7 @@ final class MixerView {
 
     private Component empty() {
         if (!filter.isBlank()) return Component.literal("Nothing matches");
+        if (heardOnly) return Component.literal("Nothing is playing right now");
         return Component.literal(players ? "Nobody else is here" : "This server has no sounds of its own");
     }
 
@@ -219,6 +260,12 @@ final class MixerView {
         String reach = "Voice range: " + Math.round(range) + " blocks or your group";
         String both = reach + "  |  " + hint;
         return Component.literal(font.width(both) <= right - left ? both : reach);
+    }
+
+    private boolean onControls(double mouseX, double mouseY) {
+        Row row = rowAt(mouseX, mouseY);
+        boolean slides = row instanceof Entry || (row instanceof Header header && header.mix() != null);
+        return slides && mouseX >= muteX() && mouseX < sliderX() + sliderWidth;
     }
 
     private Row rowAt(double mouseX, double mouseY) {

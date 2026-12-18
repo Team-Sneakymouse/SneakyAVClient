@@ -85,6 +85,7 @@ final class AudioScreen extends Screen {
     @Override
     protected void init() {
         released(); // rebuilt under a drag, say by a window resize: that drag gets no release
+        Meters.watched = true;
         double scrolled = scrolling == null ? 0 : scrolling.scrollAmount();
         refresh.clear();
         scrolling = null;
@@ -248,7 +249,14 @@ final class AudioScreen extends Screen {
             return;
         }
         int panel = Math.min(width - 20, 340);
-        search = new EditBox(font, (width - panel) / 2, 30, panel, 18, Component.literal("Search"));
+        int toggle = 86;
+        search = new EditBox(font, (width - panel) / 2, 30, panel - toggle - 4, 18, Component.literal("Search"));
+        Button heard = Button.builder(Component.literal(heardLabel()), b -> {
+            MixerView.heardOnly = !MixerView.heardOnly;
+            b.setMessage(Component.literal(heardLabel()));
+        }).bounds((width + panel) / 2 - toggle, 29, toggle, 20).tooltip(Tooltip.create(Component.literal(
+                "List only what there is sound from"))).build();
+        addRenderableWidget(heard);
         search.setHint(Component.literal("Search").withStyle(style -> style.withColor(DIM)));
         search.setMaxLength(32);
         search.setValue(searched);
@@ -262,6 +270,10 @@ final class AudioScreen extends Screen {
             view.render(graphics, (int) minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()),
                     (int) minecraft.mouseHandler.getScaledYPos(minecraft.getWindow()));
         }));
+    }
+
+    private static String heardLabel() {
+        return "Heard now: " + (MixerView.heardOnly ? "on" : "off");
     }
 
     private void middle(String text) {
@@ -464,6 +476,8 @@ final class AudioScreen extends Screen {
     @Override
     public void tick() {
         refresh.forEach(Runnable::run);
+        VoiceChat voice = VoiceChat.get();
+        if (voice != null) MenuLevels.poll(voice);
         if (shown == Tab.SONGS && ++ticks % USAGE_TICKS == 0 && usage.isDone()) usage = SneakySoundClient.cache.usage();
     }
 
@@ -497,6 +511,7 @@ final class AudioScreen extends Screen {
     @Override
     public void removed() {
         released();
+        Meters.watched = false;
         Config.saveKaraokeLatency();
         super.removed();
     }

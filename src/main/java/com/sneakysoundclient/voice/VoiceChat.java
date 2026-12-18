@@ -82,6 +82,18 @@ public interface VoiceChat {
 
     boolean talking(UUID player);
 
+    /**
+     * The peak level of what was last played for this player, in dB below full scale before any volume; -127 when
+     * nothing came just now or this version can't say.
+     */
+    double playerLevel(UUID player);
+
+    /** As {@link #playerLevel}, for a category a server plugin registered. */
+    double categoryLevel(String category);
+
+    /** Voice chat's own overall volume, over all the others. */
+    double overallVolume();
+
     static VoiceChat get() {
         return Holder.voice;
     }

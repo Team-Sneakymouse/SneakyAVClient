@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -235,5 +236,23 @@ class MixerModelTest {
         volumes.forget("group:music");
         assertTrue(volumes.takeChanged());
         assertEquals(Map.of(), volumes.muted());
+    }
+
+    @Test
+    void theCharactersNameIsCutBeforeTheAccounts() {
+        java.util.function.ToIntFunction<String> width = String::length;
+        assertArrayEquals(new String[] {"Aldric the Bold", "(steve)"}, MixerModel.names("Aldric the Bold", "steve", 30, 1, width));
+        assertArrayEquals(new String[] {"Aldric ...", "(steve)"}, MixerModel.names("Aldric the Bold", "steve", 18, 1, width));
+        assertArrayEquals(new String[] {"Ald...", "(a_ve..."}, MixerModel.names("Aldric the Bold", "a_very_long_name", 15, 1, width));
+        assertArrayEquals(new String[] {"steve", ""}, MixerModel.names("steve", "", 18, 1, width));
+    }
+
+    @Test
+    void onlyWhatIsHeardLeavesNoEmptyGroups() {
+        List<MixerModel.Sound> heard = List.of(new MixerModel.Sound("vehicle_horn", "Horns", ""));
+        List<MixerModel.Row> rows = MixerModel.sounds(heard, "", java.util.Set.of(), true);
+        assertEquals(2, rows.size(), rows.toString());
+        assertEquals("Vehicles", ((MixerModel.Header) rows.get(0)).title());
+        assertEquals(List.of(), MixerModel.sounds(List.of(), "", java.util.Set.of(), true));
     }
 }
