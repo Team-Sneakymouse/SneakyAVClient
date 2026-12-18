@@ -527,6 +527,7 @@ public final class AudioDecoder {
         int rate = 0;
         int bits = 0;
         int chunks = 0;
+        int formats = 0;
         byte[] chunk = new byte[8];
         while (true) {
             // a real file has a handful; the server refuses past the same number
@@ -538,6 +539,7 @@ public final class AudioDecoder {
             long size = u32(chunk, 4, 8);
             long left = fileBytes - at;
             if (ascii(chunk, 0, "fmt ")) {
+                if (formats++ > 0) throw new IOException("WAV file has more than one format chunk"); // as the server
                 if (size < 16 || size > 64 || size > left) throw new IOException("broken WAV format chunk");
                 byte[] fmt = readFully(in, (int) size);
                 at += size;

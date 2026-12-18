@@ -235,6 +235,17 @@ class AudioDecoderTest {
     }
 
     @Test
+    void aWavWithTwoFormatChunksIsRefusedAsOnTheServer(@TempDir Path dir) throws Exception {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(12 + 2 * 24 + 8 + 200).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes()).putInt(b.capacity() - 8).put("WAVE".getBytes());
+        b.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1).putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16);
+        b.put("fmt ".getBytes()).putInt(16).putShort((short) 1).putShort((short) 1).putInt(48_000).putInt(96_000).putShort((short) 2).putShort((short) 16);
+        b.put("data".getBytes()).putInt(200).put(new byte[200]);
+        IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(write(dir, "two.wav", b.array())));
+        assertEquals("WAV file has more than one format chunk", e.getMessage());
+    }
+
+    @Test
     void aWavFloodedWithChunksIsRefusedAfterABoundedNumber(@TempDir Path dir) throws Exception {
         int chunks = 2000;
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(12 + 8 * chunks + 24 + 8 + 200).order(java.nio.ByteOrder.LITTLE_ENDIAN);
