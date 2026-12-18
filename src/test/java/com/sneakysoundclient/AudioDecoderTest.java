@@ -109,6 +109,51 @@ class AudioDecoderTest {
     }
 
     @Test
+    void pagesOfAnotherStreamInTheFileAreLeftOut(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Path tone = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
+        for (int cover : new int[] {100, 200_000}) {
+            byte[] own = withComment(tone, cover);
+            long[] plain = read(write(dir, "own.ogg", own), 128 << 10);
+            // after every page of ours, four full ones of another: 255 KB, over a packet's 128 KB before ours goes on
+            java.io.ByteArrayOutputStream mixed = new java.io.ByteArrayOutputStream();
+            int number = 0;
+            for (int at = 0, end; at < own.length; at = end) {
+                end = at + page(own, at);
+                mixed.write(own, at, end - at);
+                for (int i = 0; i < 4; i++) {
+                    ByteBuffer other = ByteBuffer.allocate(27 + 255 + 255 * 255).order(ByteOrder.LITTLE_ENDIAN);
+                    other.put("OggS".getBytes()).put((byte) 0).put((byte) (number == 0 ? 2 : number == 5 ? 4 : 1)).putLong(0).putInt(0x0BAD).putInt(0).putInt(0).put((byte) 255);
+                    java.util.Arrays.fill(other.array(), 27, 27 + 255, (byte) 255);
+                    numbered(other.array(), number++, mixed);
+                }
+            }
+            long[] got = read(write(dir, "mixed.ogg", mixed.toByteArray()), 128 << 10);
+            assertEquals(plain[0], got[0], "samples");
+            assertEquals(plain[1], got[1], "what they are");
+        }
+    }
+
+    @Test
+    void coverArtWithAPageMissingOrDamagedIsTurnedDown(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        byte[] whole = withComment(Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI()), 300_000);
+        java.util.List<Integer> pages = new java.util.ArrayList<>();
+        for (int at = 0; at < whole.length; at += page(whole, at)) pages.add(at);
+        assertTrue(read(write(dir, "whole.ogg", whole), Long.MAX_VALUE)[0] > 90_000);
+        for (int i = 1; i <= 5; i++) { // the comment's first page, those in the middle, and the one it ends on
+            int at = pages.get(i);
+            java.io.ByteArrayOutputStream missing = new java.io.ByteArrayOutputStream();
+            missing.write(whole, 0, at);
+            missing.write(whole, pages.get(i + 1), whole.length - pages.get(i + 1));
+            Path gap = write(dir, "gap-" + i + ".ogg", missing.toByteArray());
+            assertThrows(IOException.class, () -> read(gap, Long.MAX_VALUE), "without page " + i);
+            byte[] bad = whole.clone();
+            bad[at + 2000] ^= 1;
+            Path damaged = write(dir, "bad-" + i + ".ogg", bad);
+            assertThrows(IOException.class, () -> read(damaged, Long.MAX_VALUE), "with page " + i + " damaged");
+        }
+    }
+
+    @Test
     void whoeverTakesTheSamplesSaysHowBigAPacketMayBe() throws Exception {
         Path tone = Path.of(getClass().getResource("/tone-44k-stereo.ogg").toURI());
         assertEquals("Vorbis packet too big", assertThrows(IOException.class, () -> read(tone, 100)).getMessage());

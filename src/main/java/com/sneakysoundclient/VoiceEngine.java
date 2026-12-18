@@ -27,8 +27,6 @@ final class VoiceEngine {
     static final int TOO_LATE = AudioDecoder.RATE / 50;
     /** A voice is handed to the speaker this long before it starts (200 ms). */
     private static final int HAND_OVER = AudioDecoder.RATE / 5;
-    /** How much later than it comes a LEVEL is heard on a voice that plays, as that much is with the speaker already. Voice chat's are as late. */
-    private static final int LEVEL_DELAY = AlSpeaker.BUFFERS * VoiceTrack.BLOCK;
     /** After running dry, sound goes on this much later (60 ms). */
     private static final int RESUME = AudioDecoder.RATE * 60 / 1000;
     /** Silence in place of what wasn't decoded in time, before the voice is given up (2 s). */
@@ -102,7 +100,7 @@ final class VoiceEngine {
         final VoiceOps.Play play;
         VoiceOps.Place place;
         float level;
-        /** A LEVEL before the hand-over, from {@link #level} and a frame on. */
+        /** A LEVEL before the hand-over, from {@link #level} and the frame it came at. */
         VoiceOps.Level ramp;
         long rampAt;
         ClipStream stream;
@@ -448,15 +446,15 @@ final class VoiceEngine {
             case VoiceOps.Level level -> {
                 Voice voice = voices.get(level.voice());
                 if (voice == null || !(level.level() >= 0 && level.level() <= 1)) return;
-                long from = now() + LEVEL_DELAY;
+                long now = now();
                 int ramp = frames(level.rampMillis());
                 if (voice.track == null) {
-                    voice.level = voice.levelAt(from);
+                    voice.level = voice.levelAt(now);
                     voice.ramp = level;
-                    voice.rampAt = from;
+                    voice.rampAt = now;
                 } else {
-                    // not heard yet: what's with the speaker stays as it is, and the rest is down as soon as it should be
-                    long gone = Math.min(ramp, voice.startFrame - now());
+                    // what's with the speaker already (120 ms) stays as it is; before the start, that's no reason to end later
+                    long gone = Math.min(ramp, voice.startFrame - now);
                     voice.track.level(level.level(), gone <= 0 ? ramp : (int) Math.max(Math.min(ramp, VoiceTrack.BLOCK), ramp - gone));
                 }
             }

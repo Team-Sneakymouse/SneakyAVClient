@@ -742,11 +742,11 @@ class VoiceEngineTest {
     void aLevelBetweenStartAndTheSwitchHasFadedUntilItComesIn() throws Exception {
         VoiceOps.Play play = voice(1, 0, 0);
         prepared(play);
-        long at = around.server() + 250 * MS;
+        long at = around.server() + 300 * MS;
         send(new VoiceOps.Start(1, at, 0));
-        send(new VoiceOps.Level(1, 0f, 1000));
+        send(new VoiceOps.Level(1, 0f, 500));
         pass(800);
-        assertRamp(play, at, 130, 1f, 1000);
+        assertRamp(play, at, 300, 1f, 500);
     }
 
     @Test
@@ -759,7 +759,7 @@ class VoiceEngineTest {
         pass(100);
         send(new VoiceOps.Level(1, 0f, 1000)); // from three quarters
         pass(1000);
-        assertRamp(play, at, 280, 0.75f, 1000);
+        assertRamp(play, at, 400, 0.75f, 1000);
     }
 
     @Test
@@ -787,7 +787,7 @@ class VoiceEngineTest {
         for (int i = 0; i < 25; i++) {
             float full = (first + i * 960L) % 20_011 + 1;
             if (full < 2000) continue; // too quiet to tell, or just where the test's signal starts over
-            float level = from * (1 - (before + i * 20) / (float) millis);
+            float level = Math.max(0f, from * (1 - (before + i * 20) / (float) millis));
             assertEquals(level, blocks.get(i)[0] * 32768f / full, 0.02f, "block " + i);
             checked++;
         }

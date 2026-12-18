@@ -148,6 +148,7 @@ public final class AudioDecoder {
             check(info.channels, info.rate);
             int headers = 1;
             long headerBytes = READ;
+            int last = number(page);
             boolean skipping = false; // inside a comment header of many pages
             while (headers < 3) {
                 pcmOut.check();
@@ -159,14 +160,18 @@ public final class AudioDecoder {
                     if (!feed(sync, in)) throw new IOException("Ogg file ends inside its headers");
                 } else if (result == 1) {
                     if (page.serialno() != serial) continue;
+                    int number = number(page);
+                    boolean follows = number == last + 1;
+                    last = number;
                     // cover art in the comments: those pages are passed over, not put together
                     if (headers == 1 && (skipping ? continued(page) : !continued(page) && isComment(page.body_base, page.body, page.body_len))
                             && !endsPacket(page)) {
+                        if (!follows) throw new IOException("broken Vorbis header"); // one is missing, or was damaged
                         skipping = true;
                         continue;
                     }
                     if (skipping) {
-                        if (!continued(page)) throw new IOException("broken Vorbis header");
+                        if (!follows || !continued(page)) throw new IOException("broken Vorbis header");
                         skipping = false;
                         stream.reset(); // so it leaves out the end of what it hasn't seen the start of
                         if (info.synthesis_headerin(comment, NO_COMMENTS.get()) < 0) throw new IOException("broken Vorbis header");
@@ -201,6 +206,7 @@ public final class AudioDecoder {
                 if (result == 0) {
                     if (!feed(sync, in)) ended = true;
                 } else if (result == 1) {
+                    if (page.serialno() != serial) continue; // another stream's, in the same file
                     // JOrbis assembles a packet whole, however many pages it spans: bound what one can take. The last
                     // page may also hold the start of the next packet, so one page more is allowed here; the packet
                     // itself is held to the limit exactly once it's out.
@@ -258,6 +264,12 @@ public final class AudioDecoder {
 
     private static boolean isComment(byte[] data, int at, int length) {
         return length >= 7 && data[at] == 3 && ascii(data, at + 1, "vorbis");
+    }
+
+    private static int number(Page page) {
+        byte[] b = page.header_base;
+        int at = page.header + 18;
+        return b[at] & 255 | (b[at + 1] & 255) << 8 | (b[at + 2] & 255) << 16 | (b[at + 3] & 255) << 24;
     }
 
     /** Whether a page starts in the middle of a packet. */
