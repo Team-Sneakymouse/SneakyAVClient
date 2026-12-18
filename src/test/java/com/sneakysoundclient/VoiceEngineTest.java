@@ -456,6 +456,20 @@ class VoiceEngineTest {
     }
 
     @Test
+    void aLevelBetweenStartAndTheSwitchFadesFromFull() throws Exception {
+        prepared(voice(1, 0, 0));
+        send(new VoiceOps.Start(1, around.server() + 250 * MS, 0));
+        send(new VoiceOps.Level(1, 0f, 1000));
+        pass(800);
+        List<float[]> blocks = speaker.voices.getFirst().blocks;
+        float first = blocks.getFirst()[0] * 32768f;
+        for (int i : new int[] {10, 20}) {
+            float full = (first - 1 + i * 960) % 20_011 + 1;
+            assertEquals(full * (1 - i / 50f), blocks.get(i)[0] * 32768f, full * 0.01f, "block " + i);
+        }
+    }
+
+    @Test
     void aStallGoesOnWhereTheTimelineIsByThen() throws Exception {
         prepared(voice(1, 0, 0));
         long at = around.server() + 100 * MS;

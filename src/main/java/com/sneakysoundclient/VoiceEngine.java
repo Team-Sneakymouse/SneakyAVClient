@@ -69,6 +69,8 @@ final class VoiceEngine {
         final VoiceOps.Play play;
         VoiceOps.Place place;
         float level;
+        /** A LEVEL between START and the hand-over. */
+        VoiceOps.Level ramp;
         ClipStream stream;
         boolean saidReady;
         VoiceOps.Start start;
@@ -299,8 +301,9 @@ final class VoiceEngine {
             case VoiceOps.Level level -> {
                 Voice voice = voices.get(level.voice());
                 if (voice == null || !(level.level() >= 0 && level.level() <= 1)) return;
-                voice.level = level.level();
                 if (voice.track != null) voice.track.level(level.level(), frames(level.rampMillis()));
+                else if (voice.start == null) voice.level = level.level();
+                else voice.ramp = level; // starts in a moment: it fades from there
             }
             case VoiceOps.Move move -> {
                 Voice voice = voices.get(move.voice());
@@ -434,6 +437,7 @@ final class VoiceEngine {
             return false;
         }
         voice.track = new VoiceTrack(voice.stream, voice.level, start, frames(voice.start.fadeMillis()));
+        if (voice.ramp != null) voice.track.level(voice.ramp.level(), frames(voice.ramp.rampMillis()));
         if (voice.stop != null) voice.track.stop(frameAt(voice.stop.atNanos()), frames(voice.stop.fadeMillis()));
         voice.startFrame = start;
         voice.nextFrame = start;
