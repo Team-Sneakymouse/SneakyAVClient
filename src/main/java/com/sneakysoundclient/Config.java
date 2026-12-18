@@ -65,6 +65,8 @@ public final class Config {
         if (Files.exists(file)) {
             try (Reader r = Files.newBufferedReader(file)) {
                 props.load(r);
+            } catch (IllegalArgumentException e) { // a broken \\u escape: the file is left as it is
+                throw new IOException(e.getMessage(), e);
             }
         }
         return props;
@@ -72,16 +74,27 @@ public final class Config {
 
     private static void store(Path file, Properties props) throws IOException {
         Files.createDirectories(file.getParent());
-        try (Writer w = Files.newBufferedWriter(file)) {
+        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
+        try (Writer w = Files.newBufferedWriter(temp)) {
             props.store(w, COMMENT);
         }
+        Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    /** Takes effect at once, and is kept. */
+    /** A delay set but not written yet. Client thread only. */
+    private static boolean latencyUnsaved;
+
+    /** Takes effect at once; {@link #saveKaraokeLatency} keeps it. */
     static void karaokeLatency(int ms) {
         karaokeLatencyMs = ms;
+        latencyUnsaved = true;
+    }
+
+    static void saveKaraokeLatency() {
+        if (!latencyUnsaved) return;
+        latencyUnsaved = false;
         try {
-            storeKaraokeLatency(propertiesFile(), ms);
+            storeKaraokeLatency(propertiesFile(), karaokeLatencyMs);
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Could not save the headphone delay: {}", e.toString());
         }

@@ -109,6 +109,7 @@ final class AudioScreen extends Screen {
 
     private void show(Tab tab) {
         released();
+        Config.saveKaraokeLatency(); // set with the arrow keys, there was no release
         shown = tab;
         scrolling = null;
         rebuildWidgets();
@@ -360,8 +361,15 @@ final class AudioScreen extends Screen {
             if (ms != Config.karaokeLatencyMs) Config.karaokeLatency(ms);
         }
 
+        @Override
+        public void onRelease(MouseButtonEvent event) {
+            super.onRelease(event);
+            Config.saveKaraokeLatency();
+        }
+
         private void reset() {
             Config.karaokeLatency(DEFAULT_LATENCY);
+            Config.saveKaraokeLatency();
             value = (double) DEFAULT_LATENCY / MAX_LATENCY;
             updateMessage();
         }
@@ -466,6 +474,7 @@ final class AudioScreen extends Screen {
     @Override
     public void removed() {
         released();
+        Config.saveKaraokeLatency();
         super.removed();
     }
 }

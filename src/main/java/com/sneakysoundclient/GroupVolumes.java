@@ -60,6 +60,7 @@ public final class GroupVolumes {
 
     /** The row {@code key} was muted while at {@code volume}. */
     public void remember(String key, double volume) {
+        volume = valid(volume);
         if (volume <= 0) return;
         muted.put(key, volume);
         changed = true;
@@ -94,11 +95,19 @@ public final class GroupVolumes {
     }
 
     public void setGroup(String group, double volume) {
-        groups.put(group, volume);
+        groups.put(group, valid(volume));
     }
 
     public void setShare(String slider, double share) {
-        shares.put(slider, share);
+        shares.put(slider, valid(share));
+    }
+
+    /**
+     * A volume from outside as one we can keep: Simple Voice Chat hands on whatever its file holds. Not finite is 100%,
+     * anything else is from 0 to {@link #MAX}.
+     */
+    static double valid(double volume) {
+        return Double.isFinite(volume) ? Math.clamp(volume, 0, MAX) : 1.0;
     }
 
     /** True once after {@link #sync} changed anything worth writing to disk. */
@@ -127,12 +136,13 @@ public final class GroupVolumes {
     public Double sync(String group, String slider, double volume, boolean follow) {
         double of = group(group);
         boolean seen = !synced.add(slider);
+        double usable = valid(volume); // what isn't usable as it is gets set to ours below
         if (!shares.containsKey(slider)) {
             // In a muted group no share gives a sound, so it keeps the volume it had for when the group is back
-            shares.put(slider, Math.min(MAX, of > 0 ? volume / of : volume));
+            shares.put(slider, Math.min(MAX, of > 0 ? usable / of : usable));
             changed = true;
-        } else if (follow && seen && of > 0 && !same(volume, volume(group, slider))) {
-            shares.put(slider, Math.min(MAX, volume / of));
+        } else if (follow && seen && of > 0 && !same(usable, volume(group, slider))) {
+            shares.put(slider, Math.min(MAX, usable / of));
             changed = true;
         }
         double ours = volume(group, slider);

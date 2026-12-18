@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MixerVolumesTest {
 
@@ -27,5 +28,30 @@ class MixerVolumesTest {
         assertEquals(0, again.group("music"));
         assertEquals(0.5, again.beforeMute("group:music"));
         assertEquals(0.25, again.share("music_brickton"));
+    }
+
+    @Test
+    void whateverVoiceChatHandsOverIsKeptAsAVolumeThatCanBeWritten(@TempDir Path dir) throws Exception {
+        for (double odd : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, -2, 9}) {
+            double usable = Double.isFinite(odd) ? Math.clamp(odd, 0, GroupVolumes.MAX) : 1;
+            GroupVolumes volumes = new GroupVolumes(Map.of(), Map.of());
+            Double set = volumes.sync("music", "music", odd);
+            assertEquals(usable, volumes.share("music"));
+            assertEquals(usable, set, "and voice chat is given that instead");
+            volumes.setGroup("music", odd);
+            volumes.setShare("music_boss", odd);
+            volumes.remember("slider:music", odd);
+            assertEquals(usable, volumes.group("music"));
+            assertEquals(usable, volumes.share("music_boss"));
+            assertEquals(usable > 0 ? usable : 1, volumes.beforeMute("slider:music"));
+            MixerVolumes.write(dir.resolve("mix.json"), volumes);
+        }
+    }
+
+    @Test
+    void whatAMutedRowGoesBackToMarksTheFileForWriting() {
+        GroupVolumes volumes = new GroupVolumes(Map.of(), Map.of());
+        volumes.remember("player:someone", 0.5);
+        assertTrue(volumes.takeChanged());
     }
 }

@@ -83,7 +83,7 @@ final class MixerVolumes {
         try {
             write(file(), volumes());
             writeAt = 0;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) { // Gson throws its own for what it can't write
             SneakySoundClient.LOGGER.warn("Couldn't write {}: {}", file(), e.toString());
             writeAt = System.nanoTime() + RETRY_NANOS;
         }
@@ -115,9 +115,9 @@ final class MixerVolumes {
     static double get(Row row) {
         return switch (row) {
             case Header header -> volumes().group(header.mix());
-            case Entry entry when entry.player() != null -> VoiceChat.get().playerVolume(entry.player());
+            case Entry entry when entry.player() != null -> GroupVolumes.valid(VoiceChat.get().playerVolume(entry.player()));
             case Entry entry when entry.mix() != null -> volumes().share(entry.sound());
-            case Entry entry -> VoiceChat.get().categoryVolume(entry.sound());
+            case Entry entry -> GroupVolumes.valid(VoiceChat.get().categoryVolume(entry.sound()));
             default -> 1;
         };
     }
@@ -181,11 +181,14 @@ final class MixerVolumes {
 
     static void save(Row row) {
         VoiceChat voice = VoiceChat.get();
-        if (row instanceof Entry entry && entry.player() != null) {
-            voice.savePlayers();
-            return;
-        }
-        voice.saveCategories();
+        if (row instanceof Entry entry && entry.player() != null) voice.savePlayers();
+        else voice.saveCategories();
         if (row instanceof Header || (row instanceof Entry entry && entry.mix() != null)) write();
+        else flush(); // what a player or an ungrouped sound goes back to is in our file too
+    }
+
+    /** Writes our file now if it's behind. */
+    static void flush() {
+        if (volumes != null && (volumes.takeChanged() || writeAt != 0)) write();
     }
 }

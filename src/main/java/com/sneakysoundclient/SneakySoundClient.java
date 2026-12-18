@@ -95,9 +95,12 @@ public final class SneakySoundClient implements ClientModInitializer {
             } finally {
                 cache.clearPartials(); // whatever the plays did: no half-download goes on to the next server
                 VOICES_ENGINE.disconnected();
+                client.execute(MixerVolumes::flush);
             }
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+            MixerVolumes.flush();
+            Config.saveKaraokeLatency();
             VOICES_ENGINE.end();
             cache.close();
         });

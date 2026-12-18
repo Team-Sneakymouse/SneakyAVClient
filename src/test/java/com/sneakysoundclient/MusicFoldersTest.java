@@ -8,8 +8,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class MusicFoldersTest {
 
@@ -99,5 +102,18 @@ class MusicFoldersTest {
         }
         assertEquals("200", props.getProperty("karaoke-latency-ms"));
         assertEquals("1", props.getProperty("other"));
+    }
+
+    @Test
+    void aRootHasNoNameToBeAudioBy() {
+        assertFalse(MusicFolders.isAudio(dir.getRoot()));
+    }
+
+    @Test
+    void aSettingsFileWithABrokenEscapeIsLeftAsItIs() throws Exception {
+        Path file = write("broken.properties", "karaoke-latency-ms=200\nnote=\\uZZZZ\n".getBytes());
+        byte[] before = Files.readAllBytes(file);
+        assertThrows(java.io.IOException.class, () -> Config.storeKaraokeLatency(file, 100));
+        assertArrayEquals(before, Files.readAllBytes(file));
     }
 }
