@@ -21,6 +21,7 @@ import com.jcraft.jogg.Packet;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -166,6 +167,87 @@ class AudioDecoderTest {
         }
         IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
         assertEquals("Vorbis packet too big", e.getMessage());
+    }
+
+    /** A WAV built by hand: [format] 1 (PCM), 0xFFFE (EXTENSIBLE, with [subformat]) or anything else. */
+    private static byte[] wavBytes(int format, int subformat, int channels, int rate, int bits, byte[] data, boolean listChunk) {
+        int fmtSize = format == 0xFFFE ? 40 : 16;
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(12 + 8 + fmtSize + (listChunk ? 8 + 5 + 1 : 0) + 8 + data.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        b.put("RIFF".getBytes()).putInt(b.capacity() - 8).put("WAVE".getBytes());
+        if (listChunk) b.put("LIST".getBytes()).putInt(5).put(new byte[5]).put((byte) 0); // odd size: padded
+        b.put("fmt ".getBytes()).putInt(fmtSize).putShort((short) format).putShort((short) channels).putInt(rate)
+                .putInt(rate * channels * bits / 8).putShort((short) (channels * bits / 8)).putShort((short) bits);
+        if (format == 0xFFFE) {
+            b.putShort((short) 22).putShort((short) bits).putInt(0).putShort((short) subformat)
+                    .put(new byte[] {0, 0, 0, 0, 0x10, 0, (byte) 0x80, 0, 0, (byte) 0xAA, 0, 0x38, (byte) 0x9B, 0x71});
+        }
+        b.put("data".getBytes()).putInt(data.length).put(data);
+        return b.array();
+    }
+
+    private static Path write(Path dir, String name, byte[] bytes) throws IOException {
+        return java.nio.file.Files.write(dir.resolve(name), bytes);
+    }
+
+    @Test
+    void wavIsReadHereAndOnlyAsPcm(@TempDir Path dir) throws Exception {
+        // a second of mono at 8, 16 and 24 bits, plain and EXTENSIBLE, with a chunk to skip
+        for (int bits : new int[] {8, 16, 24}) {
+            byte[] data = new byte[48_000 * bits / 8];
+            for (int format : new int[] {1, 0xFFFE}) {
+                Pcm pcm = AudioDecoder.decode(write(dir, "pcm" + bits + "-" + format + ".wav", wavBytes(format, 1, 1, 48_000, bits, data, true)));
+                assertEquals(48_000, pcm.length, bits + "-bit, format " + format);
+                pcm.free();
+            }
+        }
+        // 24-bit samples come out at 16-bit scale: 0x400000 is half of full scale
+        byte[] half = new byte[3 * 4800];
+        for (int i = 0; i < 4800; i++) half[3 * i + 2] = 0x40;
+        Pcm loud = AudioDecoder.decode(write(dir, "half.wav", wavBytes(1, 1, 1, 48_000, 24, half, false)));
+        assertEquals(16384, loud.get(100), 1);
+        loud.free();
+        // not PCM: float, ADPCM, EXTENSIBLE float, 32-bit
+        for (byte[] bad : List.of(wavBytes(3, 0, 1, 48_000, 32, new byte[400], false), wavBytes(2, 0, 1, 48_000, 16, new byte[400], false),
+                wavBytes(0xFFFE, 3, 1, 48_000, 32, new byte[400], false), wavBytes(1, 1, 1, 48_000, 32, new byte[400], false))) {
+            assertThrows(IOException.class, () -> AudioDecoder.decode(write(dir, "bad.wav", bad)));
+        }
+        // a data chunk claiming more than the file holds plays what's there
+        byte[] cut = wavBytes(1, 1, 1, 48_000, 16, new byte[9600], false);
+        java.nio.ByteBuffer.wrap(cut).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(cut.length - 9600 - 4, Integer.MAX_VALUE);
+        Pcm part = AudioDecoder.decode(write(dir, "cut.wav", cut));
+        assertEquals(4800, part.length);
+        part.free();
+    }
+
+    @Test
+    void aMidiFileCalledWavIsRefusedWithoutJavaSound(@TempDir Path dir) throws Exception {
+        // a standard MIDI file: Java Sound's readers would synthesize it; nothing here hands bytes to them
+        byte[] midi = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, 0, 4, 0, (byte) 0xFF, 0x2F, 0};
+        IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(write(dir, "song.wav", midi)));
+        assertEquals("not an Ogg or WAV file", e.getMessage());
+        byte[] rmid = {'R', 'I', 'F', 'F', 26, 0, 0, 0, 'R', 'M', 'I', 'D', 'd', 'a', 't', 'a', 26, 0, 0, 0};
+        assertThrows(IOException.class, () -> AudioDecoder.decode(write(dir, "rmid.wav", rmid)));
+        // the decoder's classes don't use Java Sound at all
+        for (String name : List.of("AudioDecoder", "AudioDecoder$Mono", "AudioDecoder$Ident", "AudioDecoder$Bits")) {
+            try (var in = AudioDecoder.class.getResourceAsStream(name + ".class")) {
+                String bytes = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1);
+                assertFalse(bytes.contains("javax/sound"), name + " refers to Java Sound");
+            }
+        }
+    }
+
+    @Test
+    void theBytesChooseTheDecoderNotTheName(@TempDir Path dir) throws Exception {
+        byte[] ogg;
+        try (var in = getClass().getResourceAsStream("/tone-44k-stereo.ogg")) {
+            ogg = in.readAllBytes();
+        }
+        Pcm asWav = AudioDecoder.decode(write(dir, "really-ogg.wav", ogg));
+        assertTrue(asWav.length > 0);
+        asWav.free();
+        Pcm asOgg = AudioDecoder.decode(write(dir, "really-wav.ogg", wavBytes(1, 1, 1, 48_000, 16, new byte[9600], false)));
+        assertEquals(4800, asOgg.length);
+        asOgg.free();
     }
 
     @Test

@@ -9,15 +9,11 @@ import com.jcraft.jorbis.Comment;
 import com.jcraft.jorbis.DspState;
 import com.jcraft.jorbis.Info;
 
-import javax.sound.sampled.AudioFormat;
-import javax.sound.sampled.AudioInputStream;
-import javax.sound.sampled.AudioSystem;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -47,9 +43,13 @@ public final class AudioDecoder {
     static Pcm decode(Path file, int maxSeconds, BooleanSupplier cancelled) throws IOException {
         Pcm.Builder out = new Pcm.Builder(cancelled);
         try (InputStream in = new BufferedInputStream(Files.newInputStream(file))) {
-            boolean wav = file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".wav");
-            if (wav) decodeWav(in, maxSeconds, out);
-            else decodeOgg(in, maxSeconds, out);
+            // by what the bytes are, not the name they were stored under: an OFFER's extension is the server's word
+            in.mark(12);
+            byte[] magic = in.readNBytes(12);
+            in.reset();
+            if (magic.length == 12 && ascii(magic, 0, "OggS")) decodeOgg(in, maxSeconds, out);
+            else if (magic.length == 12 && ascii(magic, 0, "RIFF") && ascii(magic, 8, "WAVE")) decodeWav(in, Files.size(file), maxSeconds, out);
+            else throw new IOException("not an Ogg or WAV file");
             if (out.length() == 0) throw new IOException("no audio in it");
             return out.finish();
         } finally {
@@ -507,42 +507,107 @@ public final class AudioDecoder {
         return (data[at] & 0xFFL) | (data[at + 1] & 0xFFL) << 8 | (data[at + 2] & 0xFFL) << 16 | (data[at + 3] & 0xFFL) << 24;
     }
 
-    private static void decodeWav(InputStream file, int maxSeconds, Pcm.Builder out) throws IOException {
-        try (AudioInputStream source = AudioSystem.getAudioInputStream(file)) {
-            AudioFormat in = source.getFormat();
-            check(in.getChannels(), in.getSampleRate());
-            int channels = in.getChannels();
-            AudioFormat pcm16 = new AudioFormat(AudioFormat.Encoding.PCM_SIGNED, in.getSampleRate(), 16,
-                    channels, channels * 2, in.getSampleRate(), false);
-            try (AudioInputStream converted = AudioSystem.getAudioInputStream(pcm16, source)) {
-                Mono mono = new Mono(Math.round(in.getSampleRate()), maxSeconds, out);
-                int frameBytes = channels * 2;
-                byte[] raw = new byte[READ * frameBytes];
-                float[] mixed = new float[READ];
-                int filled = 0;
-                while (true) {
-                    out.check();
-                    int n = converted.read(raw, filled, raw.length - filled);
-                    if (n < 0) break;
-                    filled += n;
-                    int frames = filled / frameBytes;
-                    for (int f = 0; f < frames; f++) {
-                        int sum = 0;
-                        for (int c = 0; c < channels; c++) {
-                            int i = (f * channels + c) * 2;
-                            sum += (short) ((raw[i] & 0xFF) | (raw[i + 1] << 8));
-                        }
-                        mixed[f] = (float) sum / channels;
+    /** PCM WAV's sample formats: format 1, or EXTENSIBLE whose subformat GUID is PCM's. */
+    private static final int WAVE_PCM = 1;
+    private static final int WAVE_EXTENSIBLE = 0xFFFE;
+    /** The PCM subformat GUID after its first two bytes (00000001-0000-0010-8000-00aa00389b71). */
+    private static final byte[] PCM_GUID_TAIL = {0, 0, 0, 0, 0x10, 0, (byte) 0x80, 0, 0, (byte) 0xAA, 0, 0x38, (byte) 0x9B, 0x71};
+
+    /**
+     * Uncompressed PCM WAV, read here and never handed to Java Sound: its file readers would take anything they
+     * recognise (a MIDI file is synthesized whole) before any limit or cancel could apply. RIFF/WAVE with a PCM fmt
+     * chunk (8, 16 or 24 bit) and a data chunk, no longer than the file; anything else is refused.
+     */
+    private static void decodeWav(InputStream in, long fileBytes, int maxSeconds, Pcm.Builder out) throws IOException {
+        byte[] head = readFully(in, 12);
+        if (!ascii(head, 0, "RIFF") || !ascii(head, 8, "WAVE")) throw new IOException("not a WAV file");
+        long at = 12;
+        int channels = 0;
+        int rate = 0;
+        int bits = 0;
+        while (true) {
+            if (fileBytes - at < 8) throw new IOException("WAV file has no data chunk");
+            byte[] chunk = readFully(in, 8);
+            at += 8;
+            long size = u32(chunk, 4, 8);
+            long left = fileBytes - at;
+            if (ascii(chunk, 0, "fmt ")) {
+                if (size < 16 || size > 64 || size > left) throw new IOException("broken WAV format chunk");
+                byte[] fmt = readFully(in, (int) size);
+                at += size;
+                int format = u16(fmt, 0);
+                channels = u16(fmt, 2);
+                rate = (int) Math.min(u32(fmt, 4, 8), Integer.MAX_VALUE);
+                int align = u16(fmt, 12);
+                bits = u16(fmt, 14);
+                if (format == WAVE_EXTENSIBLE) {
+                    if (size < 40 || u16(fmt, 24) != WAVE_PCM || !java.util.Arrays.equals(fmt, 26, 40, PCM_GUID_TAIL, 0, 14)) {
+                        throw new IOException("WAV that isn't PCM");
                     }
-                    mono.push(mixed, frames);
-                    int rest = filled - frames * frameBytes;
-                    System.arraycopy(raw, frames * frameBytes, raw, 0, rest);
-                    filled = rest;
+                } else if (format != WAVE_PCM) {
+                    throw new IOException("WAV that isn't PCM");
                 }
-                mono.finish();
+                if (bits != 8 && bits != 16 && bits != 24) throw new IOException(bits + "-bit WAV");
+                check(channels, rate);
+                if (align != channels * bits / 8) throw new IOException("broken WAV format chunk");
+            } else if (ascii(chunk, 0, "data")) {
+                if (bits == 0) throw new IOException("WAV data before its format");
+                readWavData(in, Math.min(size, left), channels, rate, bits, maxSeconds, out);
+                return;
+            } else {
+                // another chunk (LIST, fact, cue...): skipped, but never past the end of the file
+                if (size > left) throw new IOException("broken WAV chunk");
             }
-        } catch (javax.sound.sampled.UnsupportedAudioFileException e) {
-            throw new IOException(e);
+            long skip = (ascii(chunk, 0, "fmt ") ? 0 : size) + (size & 1); // chunks are padded to even sizes
+            if (skip > fileBytes - at) throw new IOException("broken WAV chunk");
+            in.skipNBytes(skip);
+            at += skip;
         }
+    }
+
+    private static void readWavData(InputStream in, long bytes, int channels, int rate, int bits, int maxSeconds, Pcm.Builder out) throws IOException {
+        Mono mono = new Mono(rate, maxSeconds, out);
+        int sampleBytes = bits / 8;
+        int frameBytes = channels * sampleBytes;
+        byte[] raw = new byte[READ * frameBytes];
+        float[] mixed = new float[READ];
+        long left = bytes - bytes % frameBytes;
+        while (left > 0) {
+            out.check();
+            int n = (int) Math.min(raw.length, left);
+            int got = in.readNBytes(raw, 0, n);
+            int frames = got / frameBytes;
+            for (int f = 0; f < frames; f++) {
+                float sum = 0;
+                for (int c = 0; c < channels; c++) {
+                    int i = (f * channels + c) * sampleBytes;
+                    sum += switch (sampleBytes) {
+                        case 1 -> ((raw[i] & 0xFF) - 128) << 8; // 8-bit WAV is unsigned
+                        case 2 -> (short) ((raw[i] & 0xFF) | raw[i + 1] << 8);
+                        default -> ((raw[i] & 0xFF) | (raw[i + 1] & 0xFF) << 8 | raw[i + 2] << 16) / 256f;
+                    };
+                }
+                mixed[f] = sum / channels;
+            }
+            mono.push(mixed, frames);
+            if (got < n) break; // the file ended early: what's there plays
+            left -= n;
+        }
+        mono.finish();
+    }
+
+    private static byte[] readFully(InputStream in, int n) throws IOException {
+        byte[] b = in.readNBytes(n);
+        if (b.length < n) throw new IOException("WAV file ends early");
+        return b;
+    }
+
+    private static boolean ascii(byte[] b, int at, String s) {
+        for (int i = 0; i < s.length(); i++) if (b[at + i] != s.charAt(i)) return false;
+        return true;
+    }
+
+    private static int u16(byte[] b, int at) {
+        return (b[at] & 0xFF) | (b[at + 1] & 0xFF) << 8;
     }
 }
