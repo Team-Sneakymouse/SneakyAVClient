@@ -1,6 +1,7 @@
 package com.sneakysoundclient;
 
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
@@ -83,9 +84,14 @@ public final class SneakySoundClient implements ClientModInitializer {
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             welcomed = false;
-            Playback.stopAll();
-            cache.clearPartials();
+            try {
+                Playback.stopAll();
+                Karaoke.reset();
+            } finally {
+                cache.clearPartials(); // whatever the plays did: no half-download goes on to the next server
+            }
         });
+        ClientLifecycleEvents.CLIENT_STOPPING.register(client -> cache.close());
         ClientTickEvents.END_CLIENT_TICK.register(client -> tickPing());
     }
 

@@ -8,12 +8,10 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -85,7 +83,9 @@ public final class Playback implements Runnable {
     static volatile Sender send = SneakySoundClient::sendOn;
     /** Decodes by file, while some play wants them. Guarded by itself. */
     private static final Map<Path, Decode> DECODES = new HashMap<>();
-    private static final ExecutorService DECODER = Executors.newSingleThreadExecutor(r -> daemon(r, "SneakySoundClient decode"));
+    /** One decode at a time, and at most 8 waiting: a cancelled one leaves the queue at once, and past 8 a play fails. */
+    private static final ThreadPoolExecutor DECODER = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(8), r -> daemon(r, "SneakySoundClient decode"));
     private static final ThreadPoolExecutor PLAYING = new ThreadPoolExecutor(PLAYERS, PLAYERS, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(16), r -> {
                 Thread t = daemon(r, "SneakySoundClient play");
@@ -93,7 +93,11 @@ public final class Playback implements Runnable {
                 return t;
             });
     /** Gives up on plays not ready in time, whether a play thread has them yet or not. */
-    private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "SneakySoundClient play timer"));
+    private static final ScheduledThreadPoolExecutor TIMER = new ScheduledThreadPoolExecutor(1, r -> daemon(r, "SneakySoundClient play timer"));
+
+    static {
+        TIMER.setRemoveOnCancelPolicy(true); // a STOP takes its 30 s timer out now, not when it would have fired
+    }
 
     private static final int PREPARING = 0, READY = 1, EXPIRED = 2;
 
@@ -110,6 +114,8 @@ public final class Playback implements Runnable {
     private volatile boolean stopped;
     /** Stopped by the server (STOP, a new play with its id, or leaving): then its FAILED is no news to it. */
     private volatile boolean stoppedByServer;
+    /** Stands for this play where something keeps state per play (the karaoke encoder) without holding the play. */
+    final Object token = new Object();
     /** The clock's offset when the PLAY came, if it had one: where the start is on our clock, whatever comes after. */
     private final Long offsetAtPlay;
 
@@ -119,11 +125,27 @@ public final class Playback implements Runnable {
      */
     private static final java.util.Map<Long, java.util.Map<Playback, Integer>> REPORTING = new ConcurrentHashMap<>();
 
+    /**
+     * Held while a play claims its failure and registers its FAILED in [REPORTING], while it leaves [ACTIVE] at its end,
+     * and while the server's STOP or PLAY ends plays: a play is always in one map or the other when that looks.
+     */
+    private static final Object ENDING = new Object();
+    /** Out of [ACTIVE] by its own end or expiry: no failure is claimed after that. Guarded by [ENDING]. */
+    private boolean gone;
+    /** Runs once a failure is claimed, before its report is registered. For tests. */
+    static volatile Runnable afterClaim = () -> { };
+
     /** The server ended every play with this id so far: running, waiting, or with a report still queued. */
     private static void endedByServer(long playId) {
-        Playback active = ACTIVE.remove(playId);
-        if (active != null) active.stopByServer();
-        // after ACTIVE: a play queues its report before it leaves ACTIVE, so it's found in one or the other
+        synchronized (ENDING) {
+            Playback active = ACTIVE.remove(playId);
+            if (active != null) active.stopByServer();
+            mark(playId);
+        }
+    }
+
+    /** Plays with a report queued under this id are ended by the server (per key, as the reports change them). */
+    private static void mark(long playId) {
         REPORTING.computeIfPresent(playId, (id, plays) -> {
             plays.keySet().forEach(p -> p.stoppedByServer = true);
             return plays;
@@ -132,11 +154,21 @@ public final class Playback implements Runnable {
 
     /** Sends a report for this play, held while it's queued so the server ending the play reaches it. */
     private void report(byte[] message, BooleanSupplier still) {
+        synchronized (ENDING) {
+            register();
+        }
+        queue(message, still);
+    }
+
+    private void register() {
         REPORTING.compute(playId, (id, plays) -> {
             if (plays == null) plays = new java.util.HashMap<>();
             plays.merge(this, 1, Integer::sum);
             return plays;
         });
+    }
+
+    private void queue(byte[] message, BooleanSupplier still) {
         send.send(connection, message, () -> {
             REPORTING.computeIfPresent(playId, (id, plays) -> {
                 plays.computeIfPresent(this, (p, n) -> n == 1 ? null : n - 1);
@@ -150,6 +182,25 @@ public final class Playback implements Runnable {
     static int reporting() {
         return REPORTING.size();
     }
+
+    /** Timers and decodes waiting, for tests. */
+    static int timersQueued() {
+        return TIMER.getQueue().size();
+    }
+
+    static int decodesQueued() {
+        return DECODER.getQueue().size();
+    }
+
+    /** Files some play still wants decoded. For tests. */
+    static int decodesWanted() {
+        synchronized (DECODES) {
+            return DECODES.size();
+        }
+    }
+
+    /** Runs as a decode starts. For tests. */
+    static volatile Runnable beforeDecode = () -> { };
     /** Getting ready, ready (it plays), or out of time. */
     private final AtomicInteger state = new AtomicInteger(PREPARING);
     /** STARTED is queued for the server: it goes on the client thread, if the play is still current then. */
@@ -208,8 +259,11 @@ public final class Playback implements Runnable {
         try {
             PLAYING.execute(playback);
         } catch (RejectedExecutionException e) {
-            ACTIVE.remove(playId, playback);
-            playback.fail("too many tracks playing at once");
+            synchronized (ENDING) {
+                playback.fail("too many tracks playing at once");
+                ACTIVE.remove(playId, playback);
+                playback.gone = true;
+            }
             playback.stop();
         }
     }
@@ -219,9 +273,11 @@ public final class Playback implements Runnable {
     }
 
     public static void stopAll() {
-        ACTIVE.values().forEach(Playback::stopByServer);
-        ACTIVE.clear();
-        REPORTING.values().forEach(plays -> plays.keySet().forEach(p -> p.stoppedByServer = true));
+        synchronized (ENDING) {
+            ACTIVE.values().forEach(Playback::stopByServer);
+            ACTIVE.clear();
+            for (Long id : REPORTING.keySet()) mark(id);
+        }
     }
 
     private void stopByServer() {
@@ -240,9 +296,12 @@ public final class Playback implements Runnable {
 
     /** Not ready in time: said once, whether a play thread had it yet or not. */
     private void expire() {
-        if (!state.compareAndSet(PREPARING, EXPIRED)) return;
-        fail(waitingFor);
-        ACTIVE.remove(playId, this);
+        synchronized (ENDING) {
+            if (!state.compareAndSet(PREPARING, EXPIRED)) return;
+            fail(waitingFor);
+            ACTIVE.remove(playId, this);
+            gone = true;
+        }
         stop();
     }
 
@@ -278,14 +337,19 @@ public final class Playback implements Runnable {
      * the karaoke and unmutes the singer), before STARTED or after it, unless the server stopped it.
      */
     private void fail(String reason) {
-        if (stopped || !failed.compareAndSet(false, true)) return;
-        SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
-        // queued now and sent on the client thread: a local stop right after (out of time) doesn't hold it back
-        if (karaoke) sendFailed(reason, () -> !stoppedByServer);
+        synchronized (ENDING) { // the claim and the report's registration in one step: a STOP finds one or the other
+            if (stopped || gone || !failed.compareAndSet(false, true)) return;
+            afterClaim.run();
+            SneakySoundClient.LOGGER.warn("Play {} couldn't play: {}", playId, reason);
+            // queued now and sent on the client thread: a local stop right after (out of time) doesn't hold it back
+            if (karaoke) sendFailed(reason, () -> !stoppedByServer);
+        }
     }
 
+    /** With [ENDING] held. */
     private void sendFailed(String reason, BooleanSupplier still) {
-        report(SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
+        register();
+        queue(SneakySoundClient.bytes(SneakySoundClient.FAILED, out -> {
             out.writeLong(playId);
             out.writeUTF(reason);
         }), still);
@@ -350,6 +414,10 @@ public final class Playback implements Runnable {
                 localStart = now + ahead;
                 waitingFor = "the track took too long to load";
                 decode = Decode.join(file);
+                if (decode == null) {
+                    fail("decoder busy");
+                    return;
+                }
                 pcm = decode.await(this);
                 if (pcm == null || !state.compareAndSet(PREPARING, READY)) return;
                 play(file, pcm);
@@ -361,8 +429,11 @@ public final class Playback implements Runnable {
         } finally {
             thread = null;
             if (decode != null) decode.leave();
-            if (karaoke) ended(); // nothing if STARTED went, FAILED did, or STOP came
-            ACTIVE.remove(playId, this);
+            synchronized (ENDING) { // its last report registered and out of ACTIVE in one step
+                if (karaoke) ended(); // nothing if STARTED went, FAILED did, or STOP came
+                ACTIVE.remove(playId, this);
+                gone = true;
+            }
             ScheduledFuture<?> e = expiry;
             if (e != null) e.cancel(false);
         }
@@ -443,7 +514,7 @@ public final class Playback implements Runnable {
         int users;
         volatile boolean cancelled;
         final CompletableFuture<Pcm> result = new CompletableFuture<>();
-        Future<?> task;
+        FutureTask<Void> task;
 
         private Decode(Path file) {
             this.file = file;
@@ -454,7 +525,12 @@ public final class Playback implements Runnable {
                 Decode decode = DECODES.get(file);
                 if (decode == null || decode.result.isCompletedExceptionally()) {
                     Decode fresh = new Decode(file);
-                    fresh.task = DECODER.submit(fresh::run);
+                    fresh.task = new FutureTask<>(fresh::run, null);
+                    try {
+                        DECODER.execute(fresh.task);
+                    } catch (RejectedExecutionException e) {
+                        return null; // 8 waiting already
+                    }
                     DECODES.put(file, fresh);
                     decode = fresh;
                 }
@@ -469,6 +545,7 @@ public final class Playback implements Runnable {
                 DECODES.remove(file, this);
                 cancelled = true;
                 task.cancel(false); // still queued: never runs
+                DECODER.remove(task); // and doesn't hold a place in the queue
                 if (result.isDone() && !result.isCompletedExceptionally()) result.join().free();
                 else result.cancel(false);
             }
@@ -476,6 +553,7 @@ public final class Playback implements Runnable {
 
         private void run() {
             try {
+                beforeDecode.run();
                 Pcm pcm = AudioDecoder.decode(file, AudioDecoder.MAX_SECONDS, () -> cancelled);
                 synchronized (DECODES) {
                     if (users == 0) pcm.free();

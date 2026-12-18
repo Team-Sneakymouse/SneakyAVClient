@@ -10,19 +10,31 @@ import org.concentus.OpusException;
  */
 public final class Karaoke {
 
-    private static long encoderPlayId = Long.MIN_VALUE;
+    /** The play the encoder's state is for: its token, not the play (nothing more is kept alive). */
+    private static Object encoderFor;
     private static OpusEncoder encoder;
     private static final byte[] OUT = new byte[1275]; // max Opus packet
+
+    /** On disconnect: no encoder state outlives the connection its play came on. */
+    public static synchronized void reset() {
+        encoder = null;
+        encoderFor = null;
+    }
+
+    /** Whether an encoder is kept. For tests. */
+    static synchronized boolean hasEncoder() {
+        return encoder != null;
+    }
 
     /** Called from SVC's audio thread with each 960-sample mic frame. */
     public static synchronized void onMicFrame(short[] audio) {
         Playback play = Playback.karaoke();
         if (play == null || audio == null || audio.length != Playback.FRAME) return;
         try {
-            if (encoder == null || encoderPlayId != play.playId) {
+            if (encoder == null || encoderFor != play.token) {
                 encoder = new OpusEncoder(48_000, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
                 encoder.setBitrate(64_000);
-                encoderPlayId = play.playId;
+                encoderFor = play.token;
             }
             long trackSample = play.positionAt(System.nanoTime())
                     - Config.karaokeLatencyMs * 48L - Playback.FRAME;

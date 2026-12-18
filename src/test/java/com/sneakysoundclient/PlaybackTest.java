@@ -65,7 +65,10 @@ class PlaybackTest {
         VoiceOutput.set(null);
         SneakySoundClient.CLOCK.reset();
         Playback.send = SneakySoundClient::sendOn;
+        Playback.afterClaim = () -> { };
+        Playback.beforeDecode = () -> { };
         client.shutdownNow();
+        SneakySoundClient.cache.close();
     }
 
     private static boolean until(BooleanSupplier done, long nanos) throws InterruptedException {
@@ -319,10 +322,97 @@ class PlaybackTest {
     }
 
     @Test
+    void aStopWhileAFailureIsClaimedWaitsAndThenHoldsItsFailedBack() throws Exception {
+        java.util.concurrent.CountDownLatch claimed = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Playback.afterClaim = () -> {
+            claimed.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        long now = System.nanoTime();
+        // a karaoke track that isn't here: the timer claims its failure, and stalls there
+        Playback.start(9L, "ab".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
+        Thread stopper = new Thread(() -> Playback.stop(9L));
+        try {
+            assertTrue(claimed.await(2, java.util.concurrent.TimeUnit.SECONDS));
+            stopper.start();
+            Thread.sleep(150);
+            assertTrue(stopper.isAlive(), "the STOP waits until the claim's report is registered");
+        } finally {
+            Playback.afterClaim = () -> { };
+            release.countDown();
+        }
+        stopper.join(2_000);
+        assertTrue(until(() -> Playback.active() == 0 && Playback.reporting() == 0, 2 * SECOND));
+        Thread.sleep(100);
+        assertEquals(List.of(), sent, "the STOP found it: no FAILED");
+    }
+
+    @Test
+    void stoppedPlaysLeaveNoTimersBehind() throws Exception {
+        for (long id = 1; id <= 1000; id++) {
+            long now = System.nanoTime();
+            Playback.start(id, "ab".repeat(32), now, 0L, 1f, false, "connection", now);
+            Playback.stop(id);
+        }
+        assertTrue(Playback.timersQueued() < 10, Playback.timersQueued() + " timers queued after 1000 PLAY/STOP");
+    }
+
+    @Test
+    void cancelledDecodesLeaveTheQueueBehindAStalledDecoder() throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Playback.beforeDecode = () -> {
+            running.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            String hash = cached(null);
+            int most = 0;
+            for (long id = 1; id <= 50; id++) {
+                long now = System.nanoTime();
+                Playback.start(id, hash, now, 0L, 1f, false, "connection", now);
+                if (id == 1) assertTrue(running.await(2, java.util.concurrent.TimeUnit.SECONDS), "the first decode runs and stalls");
+                else assertTrue(until(() -> Playback.decodesQueued() >= 1, 2 * SECOND), "play " + id + "'s decode waits");
+                most = Math.max(most, Playback.decodesQueued());
+                Playback.stop(id);
+                assertTrue(until(() -> Playback.decodesWanted() == 0, 2 * SECOND), "play " + id + " let its decode go");
+            }
+            assertTrue(most <= 1, most + " decodes waiting at once");
+            assertEquals(0, Playback.decodesQueued(), "every cancelled decode left the queue");
+        } finally {
+            Playback.beforeDecode = () -> { };
+            release.countDown();
+        }
+    }
+
+    @Test
+    void aDisconnectDropsTheKaraokeEncoder() throws Exception {
+        String hash = cached(null);
+        long now = System.nanoTime();
+        Playback.start(9L, hash, now, 0L, 1f, true, "connection", now);
+        assertTrue(until(() -> Playback.karaoke() != null, 2 * SECOND));
+        Karaoke.onMicFrame(new short[Playback.FRAME]);
+        assertTrue(Karaoke.hasEncoder());
+        Playback.stopAll();
+        Karaoke.reset();
+        assertFalse(Karaoke.hasEncoder());
+    }
+
+    @Test
     void theStartIsPlacedWithTheClockAsItWasWhenPlayCame(@TempDir Path elsewhere) throws Exception {
         String tone = cached(null);
         FileCache full = SneakySoundClient.cache;
-        SneakySoundClient.cache = new FileCache(elsewhere, new MusicFolders(List.of()), (c, t, h) -> { }); // not here yet
+        FileCache empty = new FileCache(elsewhere, new MusicFolders(List.of()), (c, t, h) -> { }); // not here yet
+        SneakySoundClient.cache = empty;
         long now = System.nanoTime();
         Playback.start(11L, tone, now + SECOND / 2, 0L, 1f, true, "connection", now); // the server's clock is ours
         Thread.sleep(100); // waiting for the file
@@ -331,6 +421,7 @@ class PlaybackTest {
         long t = System.nanoTime();
         SneakySoundClient.CLOCK.onPong(t, t - 100 * SECOND, t);
         SneakySoundClient.cache = full; // the file arrives
+        empty.close();
         assertTrue(until(() -> !sent.isEmpty(), 3 * SECOND), sent.toString());
         assertEquals("STARTED 11", sent.get(0), "placed by the clock at PLAY");
     }
