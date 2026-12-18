@@ -50,6 +50,20 @@ public final class MusicFolders {
         return folders.stream().anyMatch(file::startsWith);
     }
 
+    /** As {@link #covers}, by where both really are: a folder may be listed by another name or through a link. */
+    boolean reaches(Path file) {
+        Path real = real(file);
+        return folders.stream().anyMatch(folder -> real.startsWith(real(folder)));
+    }
+
+    private static Path real(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException e) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
     /**
      * A file in the folders with these exact bytes, or null. Walks the folders again if a minute has passed since the
      * last walk, so songs added while playing are found. Call from one thread (the cache's).
@@ -104,6 +118,7 @@ public final class MusicFolders {
     }
 
     static boolean isAudio(Path file) {
+        if (file.getFileName() == null) return false; // a drive's root, listed as a folder
         String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
         return name.endsWith(".ogg") || name.endsWith(".oga") || name.endsWith(".wav");
     }

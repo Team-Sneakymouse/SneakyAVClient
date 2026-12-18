@@ -19,6 +19,8 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -69,8 +71,11 @@ public final class FileCache {
         void send(Object connection, int type, String hash);
     }
 
-    /** A verified file: where it is and how big it was. */
-    private record Stored(Path path, long size, boolean ours) {
+    /**
+     * A verified file: where it is and how big it was. {@code unlisted}: in a music folder taken off the list, so it is
+     * only for what was already promised it or is playing it.
+     */
+    private record Stored(Path path, long size, boolean ours, boolean unlisted) {
     }
 
     /** A file asked for on one connection; its fields are the IO thread's. */
@@ -125,6 +130,8 @@ public final class FileCache {
     private volatile int generation;
     private final AtomicLong queuedBytes = new AtomicLong();
     private final AtomicLong queuedOffers = new AtomicLong();
+    /** Results asked for and not given yet. */
+    private final Set<CompletableFuture<?>> waiting = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService io = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "SneakySoundClient cache");
         t.setDaemon(true);
@@ -240,15 +247,17 @@ public final class FileCache {
     private boolean have(String hash, long size, String ext) {
         if (linked()) return false;
         Stored stored = verified.get(hash);
-        if (stored != null && stored.size == size && still(stored)) {
-            if (stored.ours) touch(stored.path);
-            return true;
+        if (stored == null || !stored.unlisted) { // an unlisted one isn't offered again, or promised any longer
+            if (stored != null && stored.size == size && still(stored)) {
+                if (stored.ours) touch(stored.path);
+                return true;
+            }
+            verified.remove(hash);
         }
-        verified.remove(hash);
         Path file = path(hash, ext);
         try {
             if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.size(file) == size && MusicFolders.sha256(file).equals(hash)) {
-                verified.put(hash, new Stored(file, size, true));
+                verified.put(hash, new Stored(file, size, true, false));
                 touch(file);
                 return true;
             }
@@ -257,7 +266,7 @@ public final class FileCache {
         Path own = folders.find(hash, size);
         if (own == null) return false;
         SneakySoundClient.LOGGER.info("Playing {} from your music folder instead of downloading it", own);
-        verified.put(hash, new Stored(own, size, false));
+        verified.put(hash, new Stored(own, size, false, false));
         return true;
     }
 
@@ -364,7 +373,7 @@ public final class FileCache {
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(d.tmp, file, StandardCopyOption.REPLACE_EXISTING);
             }
-            verified.put(d.hash, new Stored(file, d.size, true));
+            verified.put(d.hash, new Stored(file, d.size, true, false));
             pin(d.hash, PROMISED_NANOS);
             if (knownStored >= 0) knownStored += charge(d.size); // a file replaced in place counts twice: a look sorts it
         }
@@ -373,11 +382,12 @@ public final class FileCache {
     }
 
     /** On the IO thread; nothing once {@link #close()}d. */
-    private void onIo(Runnable task) {
+    private boolean onIo(Runnable task) {
         try {
             io.execute(task);
+            return true;
         } catch (java.util.concurrent.RejectedExecutionException e) {
-            // closed: the game is shutting down
+            return false; // closed: the game is shutting down
         }
     }
 
@@ -396,6 +406,8 @@ public final class FileCache {
         // stream closed (quietly), and a finished one isn't kept (the generation moved on)
         gone.forEach(d -> closeQuietly(d, true));
         io.shutdownNow();
+        // whoever waits for work that was still queued hears it won't happen
+        waiting.forEach(result -> result.completeExceptionally(new CancellationException("the cache is closed")));
     }
 
     /** Drops downloads in progress (a disconnect): a server sends what it was sending again when asked again. */
@@ -429,9 +441,14 @@ public final class FileCache {
     public Path file(String hash) {
         Stored stored = verified.get(hash);
         if (stored == null) return null;
-        if (still(stored)) return stored.path;
+        if (still(stored) && !(stored.unlisted && !wanted(hash))) return stored.path;
         verified.remove(hash, stored);
         return null;
+    }
+
+    /** Whether a HAVE's promise or a play still needs the file. */
+    private synchronized boolean wanted(String hash) {
+        return held.containsKey(hash) || isPinned(hash, System.nanoTime());
     }
 
     /** Downloads in progress: how many, and the bytes so far of their offered total. */
@@ -468,8 +485,8 @@ public final class FileCache {
     }
 
     /**
-     * Deletes the saved files, with eviction's guards: only ours, never one a play holds or HAVE promised. Downloads in
-     * progress and the music folders are left alone.
+     * Deletes the saved files, with eviction's guards: only ours, never one a play holds or HAVE promised, nor one inside
+     * a music folder (the cache folder may be listed as one). Downloads in progress are left alone.
      */
     public CompletableFuture<Cleared> clear() {
         return fromIo(() -> {
@@ -478,8 +495,9 @@ public final class FileCache {
             for (Path file : ownFiles()) {
                 String name = file.getFileName().toString();
                 String hash = name.substring(0, name.indexOf('.'));
+                boolean theirs = folders.reaches(file);
                 synchronized (this) { // as in evict: no play takes hold of it between the check and the delete
-                    if (isPinned(hash, now) || held.containsKey(hash)) {
+                    if (theirs || isPinned(hash, now) || held.containsKey(hash)) {
                         kept++;
                         continue;
                     }
@@ -511,11 +529,14 @@ public final class FileCache {
         return files;
     }
 
-    /** New music folders, from now on: a song found in a folder that's gone isn't played from there any more. */
+    /**
+     * New music folders, from now on: a folder that's gone isn't searched, and a song found there is kept only until the
+     * promise of it runs out and no play holds it.
+     */
     public void folders(MusicFolders next) {
         onIo(() -> {
             folders = next;
-            verified.values().removeIf(s -> !s.ours && !next.covers(s.path));
+            verified.replaceAll((hash, s) -> s.ours ? s : new Stored(s.path, s.size, false, !next.covers(s.path)));
         });
     }
 
@@ -525,7 +546,9 @@ public final class FileCache {
 
     private <T> CompletableFuture<T> fromIo(IoWork<T> work) {
         CompletableFuture<T> result = new CompletableFuture<>();
-        onIo(() -> {
+        waiting.add(result); // before it's queued, so a close either sees it or refuses the work
+        result.whenComplete((done, failed) -> waiting.remove(result));
+        boolean queued = onIo(() -> {
             try {
                 result.complete(work.run());
             } catch (IOException | RuntimeException e) {
@@ -533,6 +556,7 @@ public final class FileCache {
                 result.completeExceptionally(e);
             }
         });
+        if (!queued) result.completeExceptionally(new CancellationException("the cache is closed"));
         return result;
     }
 

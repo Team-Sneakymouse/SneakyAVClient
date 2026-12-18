@@ -12,6 +12,8 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -282,9 +284,7 @@ class FileCacheTest {
         send(cache, FILE, HASH, 1000, CONNECTION);
         cache.awaitIdle();
         assertEquals(dir.resolve(HASH + ".ogg"), cache.hold(HASH));
-        java.lang.reflect.Field pinned = FileCache.class.getDeclaredField("pinned");
-        pinned.setAccessible(true);
-        ((Map<?, ?>) pinned.get(cache)).clear(); // the HAVE pin ran out: only the hold keeps it
+        forgetPins(cache); // the HAVE pin ran out: only the hold keeps it
         byte[] second = Arrays.copyOf(FILE, 2500);
         second[0] = 1;
         String secondHash = sha256(second);
@@ -607,29 +607,84 @@ class FileCacheTest {
 
     @Test
     void aPlayingFileSurvivesDeletingSavedSongs(@TempDir Path dir) throws Exception {
-        Path music = Files.createDirectory(dir.resolve("music"));
         Path cacheDir = Files.createDirectory(dir.resolve("cache"));
         Files.write(cacheDir.resolve(HASH + ".ogg"), FILE);
         FileCache cache = cache(cacheDir);
         cache.offer(HASH, FILE.length, "ogg", CONNECTION);
         cache.awaitIdle();
         cache.close();
-        cache = cache(cacheDir); // HAVE's promise is over with it: only a play keeps a file now
+        cache = cache(cacheDir);
         cache.offer(HASH, FILE.length, "ogg", CONNECTION);
         cache.awaitIdle();
         cache.hold(HASH);
+        forgetPins(cache); // only the play keeps it
         assertEquals(new FileCache.Cleared(0, 1), cache.clear().get());
 
+    }
+
+    @Test
+    void aSongFromAFolderTakenOffTheListStaysForItsPromiseAndItsPlaysOnly(@TempDir Path dir) throws Exception {
+        Path music = Files.createDirectory(dir.resolve("music"));
         Path song = Files.write(music.resolve("song.ogg"), "a song of my own".getBytes());
         String mine = MusicFolders.sha256(song);
+        FileCache cache = cache(Files.createDirectory(dir.resolve("cache")));
         cache.folders(new MusicFolders(List.of(music)));
         cache.offer(mine, Files.size(song), "ogg", CONNECTION);
         cache.awaitIdle();
-        assertEquals("HAVE " + mine + "@first", replies.getLast());
-        assertEquals(song, cache.file(mine));
         cache.folders(new MusicFolders(List.of()));
         cache.awaitIdle();
-        assertEquals(null, cache.file(mine), "its folder is off the list");
+        assertEquals(song, cache.file(mine), "promised: its PLAY may still come");
+
+        cache.offer(mine, Files.size(song), "ogg", CONNECTION);
+        cache.awaitIdle();
+        assertEquals("WANT " + mine + "@first", replies.getLast(), "not found there again");
+        assertEquals(song, cache.hold(mine));
+        forgetPins(cache);
+        assertEquals(song, cache.file(mine), "playing");
+        cache.release(mine);
+        assertEquals(null, cache.file(mine));
         assertTrue(Files.exists(song));
+    }
+
+    @Test
+    void deletingSavedSongsLeavesWhatIsInAMusicFolder(@TempDir Path dir) throws Exception {
+        Path cacheDir = Files.createDirectory(dir.resolve("cache"));
+        Files.write(cacheDir.resolve(HASH + ".ogg"), FILE);
+        FileCache cache = cache(cacheDir);
+        Path link = Files.createSymbolicLink(dir.resolve("music"), cacheDir);
+        for (Path listed : List.of(cacheDir, dir, link, cacheDir.resolve("../cache"))) {
+            cache.folders(new MusicFolders(List.of(listed)));
+            assertEquals(new FileCache.Cleared(0, 1), cache.clear().get(), listed.toString());
+        }
+        cache.folders(new MusicFolders(List.of()));
+        assertEquals(new FileCache.Cleared(1, 0), cache.clear().get());
+    }
+
+    @Test
+    void whatIsAskedOfAClosedCacheFailsRatherThanNeverComing(@TempDir Path dir) throws Exception {
+        CountDownLatch busy = new CountDownLatch(1), go = new CountDownLatch(1);
+        Files.write(dir.resolve(HASH + ".ogg"), FILE);
+        FileCache cache = open(new FileCache(dir, new MusicFolders(List.of()), (connection, type, hash) -> {
+            busy.countDown();
+            try {
+                go.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }));
+        cache.offer(HASH, FILE.length, "ogg", CONNECTION);
+        busy.await();
+        CompletableFuture<FileCache.Usage> queued = cache.usage();
+        cache.close();
+        CompletableFuture<FileCache.Cleared> refused = cache.clear();
+        go.countDown();
+        assertTrue(queued.isCompletedExceptionally());
+        assertTrue(refused.isCompletedExceptionally());
+    }
+
+    private static void forgetPins(FileCache cache) throws Exception {
+        java.lang.reflect.Field pinned = FileCache.class.getDeclaredField("pinned");
+        pinned.setAccessible(true);
+        ((Map<?, ?>) pinned.get(cache)).clear();
     }
 }

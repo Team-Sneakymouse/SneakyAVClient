@@ -83,9 +83,9 @@ chat's (debug overlay, setup reset), as does V until its first-time setup is don
   (the server's voice distance, or your voice chat group) come first. A talking player's name is green.
 - **Server sounds**: the volume sliders server plugins registered, plus "Everything else", in groups.
 - **Songs**: whether the server has the plugin and what plays its sounds, downloads in progress, deleting saved songs
-  (not ones in use or just promised to the server), the headphone delay, and your music folders. Folders are added with
-  the system's folder dialog on 26.2; 26.3 and later have none, so drag a folder onto the game window (that works on
-  26.2 too).
+  (not ones in use, just promised to the server, or inside one of your music folders), the headphone delay, and your
+  music folders. Folders are added with the system's folder dialog on 26.2; 26.3 and later have none, so drag a folder
+  onto the game window (that works on 26.2 too).
 
 On both volume tabs drag a slider to set it (it snaps to 100%, at most 400%), right-click it for 100%; the far left
 mutes. **Mute** silences a row and **Unmute** puts its old volume back, also after a restart. Click a header to fold it.
