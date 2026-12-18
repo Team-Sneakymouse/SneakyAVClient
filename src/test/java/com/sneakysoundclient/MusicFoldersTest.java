@@ -124,4 +124,26 @@ class MusicFoldersTest {
         assertEquals("...\\Music\\Lords of Minecraft", MusicFolders.shortened(path, "\\", text -> text.length() <= 30));
         assertEquals("...of Minecraft", MusicFolders.shortened(path, "\\", text -> text.length() <= 15));
     }
+
+    @Test
+    void aDelaySetWithNoMouseReleaseIsWrittenByTheNextSave() throws Exception {
+        Path file = dir.resolve("delay.properties");
+        int before = Config.karaokeLatencyMs;
+        try {
+            Config.karaokeLatency(230); // as the arrow keys do
+            assertEquals(230, Config.karaokeLatencyMs, "at once");
+            assertFalse(Files.exists(file));
+            Config.saveKaraokeLatency(() -> file); // what closing the menu does
+            java.util.Properties props = new java.util.Properties();
+            try (var in = Files.newBufferedReader(file)) {
+                props.load(in);
+            }
+            assertEquals("230", props.getProperty("karaoke-latency-ms"));
+            Files.delete(file);
+            Config.saveKaraokeLatency(() -> file);
+            assertFalse(Files.exists(file), "nothing new to write");
+        } finally {
+            Config.karaokeLatencyMs = before;
+        }
+    }
 }

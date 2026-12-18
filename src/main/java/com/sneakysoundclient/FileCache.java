@@ -495,6 +495,11 @@ public final class FileCache {
             if (failed > 0) why.add(failed + " that couldn't be removed");
             return why.isEmpty() ? "" : "Kept " + String.join(", ", why);
         }
+
+        /** What the player can do about kept files, empty if there is nothing to do. */
+        String hint() {
+            return inMusicFolders > 0 ? "Remove that folder from the list to delete them" : "";
+        }
     }
 
     /**

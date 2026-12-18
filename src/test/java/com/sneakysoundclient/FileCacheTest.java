@@ -691,6 +691,8 @@ class FileCacheTest {
     @Test
     void whyFilesWereKeptIsSaidInPlainWords() {
         assertEquals("", new FileCache.Cleared(3, 0, 0, 0, 0).kept());
+        assertEquals("", new FileCache.Cleared(0, 1, 2, 0, 1).hint());
+        assertEquals("Remove that folder from the list to delete them", new FileCache.Cleared(0, 0, 0, 2, 0).hint());
         assertEquals("Kept 1 playing now, 2 used in the last few minutes", new FileCache.Cleared(0, 1, 2, 0, 0).kept());
         assertEquals("Kept 1 in your music folders, 1 that couldn't be removed", new FileCache.Cleared(0, 0, 0, 1, 1).kept());
     }

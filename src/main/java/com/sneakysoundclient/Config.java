@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Properties;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /** config/sneakysoundclient.properties; written with defaults on first start. */
@@ -91,10 +92,14 @@ public final class Config {
     }
 
     static void saveKaraokeLatency() {
+        saveKaraokeLatency(Config::propertiesFile);
+    }
+
+    static void saveKaraokeLatency(Supplier<Path> file) {
         if (!latencyUnsaved) return;
         latencyUnsaved = false;
         try {
-            storeKaraokeLatency(propertiesFile(), karaokeLatencyMs);
+            storeKaraokeLatency(file.get(), karaokeLatencyMs);
         } catch (IOException e) {
             SneakySoundClient.LOGGER.warn("Could not save the headphone delay: {}", e.toString());
         }

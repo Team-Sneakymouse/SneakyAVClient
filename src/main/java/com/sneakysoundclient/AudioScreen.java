@@ -84,6 +84,7 @@ final class AudioScreen extends Screen {
 
     @Override
     protected void init() {
+        released(); // rebuilt under a drag, say by a window resize: that drag gets no release
         double scrolled = scrolling == null ? 0 : scrolling.scrollAmount();
         refresh.clear();
         scrolling = null;
@@ -290,6 +291,7 @@ final class AudioScreen extends Screen {
         if (cleared != null) {
             rows.addChild(line(rowWidth, this::deleted));
             rows.addChild(line(rowWidth, this::kept));
+            rows.addChild(line(rowWidth, () -> finished() ? cleared.join().hint() : ""));
         }
 
         LatencySlider delay = new LatencySlider(rowWidth - 94);
@@ -353,7 +355,11 @@ final class AudioScreen extends Screen {
     }
 
     private String kept() {
-        return cleared.isDone() && !cleared.isCompletedExceptionally() ? cleared.join().kept() : "";
+        return finished() ? cleared.join().kept() : "";
+    }
+
+    private boolean finished() {
+        return cleared.isDone() && !cleared.isCompletedExceptionally();
     }
 
     private static String megabytes(long bytes) {
