@@ -69,9 +69,10 @@ public final class MixerModel {
 
     /**
      * One volume: a player's when {@code player} is set, else the category {@code sound}'s. In a group with a volume
-     * of its own ({@code mix}), the row's volume is a share of the group's.
+     * of its own ({@code mix}), the row's volume is a share of the group's. A player's {@code account} name is apart from
+     * what is shown: it alone goes to voice chat's files.
      */
-    public record Entry(UUID player, String sound, String title, String subtitle, String mix) implements Row {
+    public record Entry(UUID player, String sound, String title, String subtitle, String mix, String account) implements Row {
     }
 
     /** A line of text where a group has nothing to list. */
@@ -138,7 +139,7 @@ public final class MixerModel {
         for (Sound sound : sounds) {
             if (matches(sound.name(), wanted) || matches(sound.description(), wanted)) {
                 Group group = group(sound.id());
-                groups.get(group).add(new Entry(null, sound.id(), sound.name(), sound.description(), group.mix()));
+                groups.get(group).add(new Entry(null, sound.id(), sound.name(), sound.description(), group.mix(), null));
             }
         }
         List<Row> rows = new ArrayList<>();
@@ -171,7 +172,12 @@ public final class MixerModel {
         if (account.isEmpty()) return new String[] {cut(title, room, width), ""};
         String added = "(" + account + ")";
         int least = Math.min(width.applyAsInt(title), width.applyAsInt("abc..."));
-        if (width.applyAsInt(added) + gap + least > room) added = cut(added, Math.max(0, room - gap - least), width);
+        if (width.applyAsInt(added) + gap + least > room) {
+            // cut inside the parentheses; with no room for that, the account is left out
+            String shortened = cut(account, Math.max(0, room - gap - least - width.applyAsInt("()")), width);
+            if (shortened.isEmpty()) return new String[] {cut(title, room, width), ""};
+            added = "(" + shortened + ")";
+        }
         return new String[] {cut(title, room - gap - width.applyAsInt(added), width), added};
     }
 
@@ -183,9 +189,10 @@ public final class MixerModel {
         return end == 0 ? "" : text.substring(0, end) + "...";
     }
 
-    private static Entry entry(Person person) {
+    /** A player's row, by the names they have now. */
+    static Entry entry(Person person) {
         boolean named = !person.display().isBlank() && !person.display().equalsIgnoreCase(person.name());
-        return new Entry(person.id(), null, label(person), named ? person.name() : "", null);
+        return new Entry(person.id(), null, label(person), named ? person.name() : "", null, person.name());
     }
 
     private static String label(Person person) {

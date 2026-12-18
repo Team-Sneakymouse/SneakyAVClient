@@ -106,6 +106,20 @@ final class VoiceTesting {
         /** The player's choice of device; null for no voice chat. */
         volatile String device = "";
         java.util.function.Supplier<Speaker> opener;
+        /** The meters: whether they are looked at, what they were told, and whether telling them fails. */
+        boolean metering, meterFails;
+        final List<String> heard = new ArrayList<>();
+
+        @Override
+        public boolean metering() {
+            return metering;
+        }
+
+        @Override
+        public void heard(String slider, float peak, long atNanos) {
+            if (meterFails) throw new IllegalStateException("no meter");
+            heard.add(slider);
+        }
 
         @Override
         public String device() {

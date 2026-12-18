@@ -23,6 +23,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * The list of the Players and Server sounds tabs, as SneakyVoiceMixer had it: players with the ones in voice range
@@ -60,6 +61,8 @@ final class MixerView {
     private String filter = "";
     private double scroll;
     private List<Row> rows = List.of();
+    /** The accounts on the server this frame, on the Players tab: rows held still may be of one who has left. */
+    private Set<UUID> present = Set.of();
     /** What the rows were last built for. */
     private String built;
     /** The row whose slider the mouse is dragging: an entry, or a group's header. */
@@ -83,25 +86,45 @@ final class MixerView {
         filter = text;
     }
 
+    /** Whether "Heard now" can work on this tab: without voice chat's levels it would only hide. */
+    static boolean canFilter(VoiceChat voice, boolean players) {
+        return players ? voice.playerLevels() : voice.categoryLevels();
+    }
+
+    private boolean only() {
+        return heardOnly && canFilter(voice, players);
+    }
+
+    /** The server's character name, or the tab list's while it has sent none. */
+    private String character(UUID id) {
+        String name = CharacterNames.LIVE.of(id);
+        if (name != null) return name;
+        ClientPacketListener connection = minecraft.getConnection();
+        PlayerInfo info = connection == null ? null : connection.getPlayerInfo(id);
+        Component shown = info == null ? null : info.getTabListDisplayName();
+        return shown == null ? "" : shown.getString().trim();
+    }
+
+    /** A player's row whose player has left: it keeps its place and does nothing. */
+    private boolean gone(Row row) {
+        return row instanceof Entry entry && entry.player() != null
+                && voice.players().stream().noneMatch(account -> account.id().equals(entry.player()));
+    }
+
     private List<Row> build() {
         long now = System.nanoTime();
         if (!players) {
             List<MixerModel.Sound> sounds = voice.sounds();
-            if (heardOnly) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
-            return MixerModel.sounds(sounds, filter, COLLAPSED, heardOnly);
+            if (only()) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
+            return MixerModel.sounds(sounds, filter, COLLAPSED, only());
         }
-        ClientPacketListener connection = minecraft.getConnection();
         double range = voice.range();
         UUID ownGroup = voice.ownGroup();
         List<MixerModel.Person> people = new ArrayList<>();
         for (VoiceChat.Account account : voice.players()) {
-            if (heardOnly && !Meters.LIVE.heard(Meters.player(account.id()), now)) continue;
-            PlayerInfo info = connection == null ? null : connection.getPlayerInfo(account.id());
-            Component shown = info == null ? null : info.getTabListDisplayName();
+            if (only() && !Meters.LIVE.heard(Meters.player(account.id()), now)) continue;
             boolean near = MixerModel.near(distance(account.id()), range, account.group(), ownGroup);
-            String character = CharacterNames.LIVE.of(account.id());
-            if (character == null) character = shown == null ? "" : shown.getString().trim();
-            people.add(new MixerModel.Person(account.id(), account.name(), character, near));
+            people.add(new MixerModel.Person(account.id(), account.name(), character(account.id()), near));
         }
         return MixerModel.players(people, filter, COLLAPSED);
     }
@@ -120,8 +143,9 @@ final class MixerView {
     void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         // A row under the mouse's hand stays where it is: the list isn't rebuilt while one of its controls is pointed at
         // or dragged, unless the search or the toggle changed
-        String wanted = heardOnly + " " + filter;
-        if (!(heardOnly && wanted.equals(built) && (dragging != null || onControls(mouseX, mouseY)))) rows = build();
+        String wanted = only() + " " + filter;
+        if (!(only() && wanted.equals(built) && (dragging != null || onControls(mouseX, mouseY)))) rows = build();
+        if (players) present = voice.players().stream().map(VoiceChat.Account::id).collect(Collectors.toSet());
         built = wanted;
         scroll = Math.clamp(scroll, 0, maxScroll());
 
@@ -189,7 +213,10 @@ final class MixerView {
         }
         int room = muteX() - 6 - textX;
         if (entry.player() != null) {
-            String[] names = MixerModel.names(entry.title(), entry.subtitle(), room, 4, font::width);
+            // the rows may be held still, the names never are: one hidden or changed shows at once
+            String character = present.contains(entry.player()) ? character(entry.player()) : "";
+            Entry now = MixerModel.entry(new MixerModel.Person(entry.player(), entry.account(), character, false));
+            String[] names = MixerModel.names(now.title(), now.subtitle(), room, 4, font::width);
             graphics.text(font, names[0], textX, y + 6, talking ? TALKING : WHITE);
             graphics.text(font, names[1], textX + font.width(names[0]) + 4, y + 6, DIM);
         } else {
@@ -249,7 +276,7 @@ final class MixerView {
 
     private Component empty() {
         if (!filter.isBlank()) return Component.literal("Nothing matches");
-        if (heardOnly) return Component.literal("Nothing here is playing right now");
+        if (only()) return Component.literal("Nothing here is playing right now");
         return Component.literal(players ? "Nobody else is here" : "This server has no sounds of its own");
     }
 
@@ -276,6 +303,7 @@ final class MixerView {
 
     boolean clicked(MouseButtonEvent event) {
         Row row = rowAt(event.x(), event.y());
+        if (gone(row)) return true;
         boolean slides = row instanceof Entry || (row instanceof Header header && header.mix() != null);
         if (slides && event.x() >= muteX() && event.x() < muteX() + MUTE) {
             if (event.button() == LEFT_BUTTON) MixerVolumes.toggleMute(row);
@@ -301,15 +329,17 @@ final class MixerView {
 
     boolean dragged(MouseButtonEvent event) {
         if (dragging == null) return false;
-        drag(event.x());
+        if (!gone(dragging)) drag(event.x());
         return true;
     }
 
     /** Lets go of a drag, keeping where it got to. False if there was none. */
     boolean released() {
         if (dragging == null) return false;
-        MixerVolumes.draggedToMute(dragging, draggedFrom);
-        MixerVolumes.save(dragging);
+        if (!gone(dragging)) {
+            MixerVolumes.draggedToMute(dragging, draggedFrom);
+            MixerVolumes.save(dragging);
+        }
         dragging = null;
         return true;
     }

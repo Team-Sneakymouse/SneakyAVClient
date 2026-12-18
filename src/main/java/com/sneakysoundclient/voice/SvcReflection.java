@@ -100,7 +100,7 @@ public final class SvcReflection implements VoiceChat {
     private record Talking(Method client, Method cache, Method talking) {
     }
 
-    private record Levels(Method client, Method cache, Method player, Method category) {
+    private record Levels(Method client, Method cache, Method level) {
     }
 
     private final Part<Setting> setup;
@@ -114,7 +114,7 @@ public final class SvcReflection implements VoiceChat {
     private final Part<Range> range;
     private final Part<Group> group;
     private final Part<Talking> talking;
-    private final Part<Levels> levels;
+    private final Part<Levels> playerLevels, categoryLevels;
     private final Part<Setting> overall;
 
     public SvcReflection() {
@@ -178,12 +178,17 @@ public final class SvcReflection implements VoiceChat {
         talking = new Part<>("talking state", () -> new Talking(clientManager.get().getMethod("getClient"),
                 clientVoicechat.get().getMethod("getTalkCache"),
                 type.apply("voice.client.TalkCache").get().getMethod("isTalking", UUID.class)));
-        levels = new Part<>("sound levels", () -> {
-            Class<?> cache = type.apply("voice.client.TalkCache").get();
-            return new Levels(clientManager.get().getMethod("getClient"), clientVoicechat.get().getMethod("getTalkCache"),
-                    cache.getMethod("getPlayerAudioLevel", UUID.class), cache.getMethod("getCategoryAudioLevel", String.class));
-        });
+        playerLevels = new Part<>("player sound levels", () -> levels(type, clientManager, clientVoicechat, "getPlayerAudioLevel", UUID.class));
+        categoryLevels = new Part<>("category sound levels",
+                () -> levels(type, clientManager, clientVoicechat, "getCategoryAudioLevel", String.class));
         overall = new Part<>("overall volume", () -> setting(type, "getDouble", double.class));
+    }
+
+    /** Voice chat's last level of one kind: {@code key} is what it keeps them by. */
+    private static Levels levels(Function<String, Lookup<Class<?>>> type, Lookup<Class<?>> clientManager, Lookup<Class<?>> clientVoicechat,
+            String getter, Class<?> key) throws ReflectiveOperationException {
+        return new Levels(clientManager.get().getMethod("getClient"), clientVoicechat.get().getMethod("getTalkCache"),
+                type.apply("voice.client.TalkCache").get().getMethod(getter, key));
     }
 
     private static Setting setting(Function<String, Lookup<Class<?>>> type, String getter, Class<?> value)
@@ -374,23 +379,29 @@ public final class SvcReflection implements VoiceChat {
     }
 
     @Override
+    public boolean playerLevels() {
+        return playerLevels.works();
+    }
+
+    @Override
+    public boolean categoryLevels() {
+        return categoryLevels.works();
+    }
+
+    @Override
     public double playerLevel(UUID player) {
-        return level((l, cache) -> (Double) l.player.invoke(cache, player));
+        return level(playerLevels, player);
     }
 
     @Override
     public double categoryLevel(String category) {
-        return level((l, cache) -> (Double) l.category.invoke(cache, category));
+        return level(categoryLevels, category);
     }
 
-    private interface Level {
-        double of(Levels levels, Object cache) throws ReflectiveOperationException;
-    }
-
-    private double level(Level level) {
-        return levels.call(-127.0, l -> {
+    private static double level(Part<Levels> part, Object key) {
+        return part.call(-127.0, l -> {
             Object client = l.client.invoke(null);
-            return client == null ? -127.0 : level.of(l, l.cache.invoke(client));
+            return client == null ? -127.0 : (Double) l.level.invoke(l.cache.invoke(client), key);
         });
     }
 

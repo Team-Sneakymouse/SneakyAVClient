@@ -308,6 +308,27 @@ class VoiceEngineTest {
     }
 
     @Test
+    void theMeterHearsNothingOfAVoiceThatNeverStartsAndCannotStopOne() throws Exception {
+        around.metering = true;
+        prepared(voice(1, 0, 0));
+        speaker.onQueue = () -> around.nanos += 100 * MS; // too busy: past the start by the time it's queued
+        send(new VoiceOps.Start(1, around.server() + 300 * MS, 0));
+        pass(200);
+        assertEquals(1, speaker.voices.size(), "it got as far as the speaker");
+        assertTrue(around.heard.isEmpty(), around.heard.toString());
+        speaker.onQueue = () -> { };
+        sent(); // that it was too late
+
+        prepared(voice(2, 0, 0));
+        send(new VoiceOps.Start(2, around.server() + 300 * MS, 0));
+        pass(200);
+        assertFalse(around.heard.isEmpty(), "its first blocks, once started");
+        around.meterFails = true;
+        pass(600);
+        assertFalse(speaker.voices.getLast().closed, "a meter that fails stops nothing");
+    }
+
+    @Test
     void aStopBeforeTheStartEndsItUnheard() throws Exception {
         prepared(voice(1, 0, 0));
         long at = around.server() + 300 * MS;

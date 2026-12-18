@@ -88,6 +88,8 @@ public final class SneakySoundClient implements ClientModInitializer {
             CLOCK.reset();
             helloTries = HELLO_TRIES;
             nextHelloNanos = 0;
+            CharacterNames.LIVE.clear(); // now, before any NAMES of this session is read
+            client.execute(Meters.LIVE::clear);
             client.execute(AudioScreen.RETURN::forget);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -99,6 +101,7 @@ public final class SneakySoundClient implements ClientModInitializer {
                 cache.clearPartials(); // whatever the plays did: no half-download goes on to the next server
                 VOICES_ENGINE.disconnected();
                 client.execute(CharacterNames.LIVE::clear); // after whatever NAMES was still to be read
+                client.execute(Meters.LIVE::clear);
                 client.execute(MixerVolumes::flush);
                 client.execute(AudioScreen.RETURN::forget);
             }

@@ -257,6 +257,10 @@ final class AudioScreen extends Screen {
         }).bounds((width + panel) / 2 - toggle, 29, toggle, 20).tooltip(Tooltip.create(Component.literal(
                 "List only what there is sound from"))).build();
         addRenderableWidget(heard);
+        refresh.add(() -> {
+            heard.active = MixerView.canFilter(voice, players);
+            heard.setMessage(Component.literal(heard.active ? heardLabel() : "Heard now: off"));
+        });
         search.setHint(Component.literal("Search").withStyle(style -> style.withColor(DIM)));
         search.setMaxLength(32);
         search.setValue(searched);
@@ -478,6 +482,7 @@ final class AudioScreen extends Screen {
         refresh.forEach(Runnable::run);
         VoiceChat voice = VoiceChat.get();
         if (voice != null) MenuLevels.poll(voice);
+        Meters.LIVE.tick(System.nanoTime());
         if (shown == Tab.SONGS && ++ticks % USAGE_TICKS == 0 && usage.isDone()) usage = SneakySoundClient.cache.usage();
     }
 

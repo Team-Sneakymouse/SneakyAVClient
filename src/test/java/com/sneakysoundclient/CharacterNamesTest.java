@@ -24,13 +24,14 @@ class CharacterNamesTest {
     }
 
     private static byte[] one(boolean all, UUID id, String name) {
-        return Arrays.copyOfRange(SneakySoundClient.bytes(SneakySoundClient.NAMES, out -> {
+        byte[] bytes = SneakySoundClient.bytes(SneakySoundClient.NAMES, out -> {
             out.writeBoolean(all);
             out.writeShort(1);
             out.writeLong(id.getMostSignificantBits());
             out.writeLong(id.getLeastSignificantBits());
             out.writeUTF(name);
-        }), 1, 1 + 1 + 2 + 16 + 2 + name.length());
+        });
+        return Arrays.copyOfRange(bytes, 1, bytes.length);
     }
 
     @Test
@@ -63,5 +64,23 @@ class CharacterNamesTest {
             assertThrows(IOException.class, () -> read(names, bad));
             assertNull(names.of(ADA));
         }
+    }
+
+    @Test
+    void aNameThatIsNotPlainTextRefusesTheWholeMessage() throws IOException {
+        CharacterNames names = new CharacterNames();
+        read(names, EXAMPLE);
+        for (String odd : new String[] {" Bo", "Bo ", "B\no", "\u00A7cBo", "B\u200Bo", "B\u2028o", "B\uD800", "\u00A0Bo"}) {
+            byte[] bytes = SneakySoundClient.bytes(SneakySoundClient.NAMES, out -> {
+                out.writeBoolean(true);
+                out.writeShort(1);
+                out.writeLong(9);
+                out.writeLong(9);
+                out.writeUTF(odd);
+            });
+            assertThrows(IOException.class, () -> read(names, Arrays.copyOfRange(bytes, 1, bytes.length)), odd);
+            assertEquals("Ada", names.of(ADA));
+        }
+        read(names, one(false, ADA, "Ada of the \uD83D\uDD25"));
     }
 }

@@ -142,7 +142,7 @@ final class MixerVolumes {
                     }
                 }
             }
-            case Entry entry when entry.player() != null -> voice.playerVolume(entry.player(), entry.title(), volume);
+            case Entry entry when entry.player() != null -> setPlayer(voice, entry, volume);
             case Entry entry when entry.mix() != null -> {
                 volumes().setShare(entry.sound(), volume);
                 voice.categoryVolume(entry.sound(), volumes().volume(entry.mix(), entry.sound()));
@@ -151,6 +151,11 @@ final class MixerVolumes {
             default -> {
             }
         }
+    }
+
+    /** Voice chat writes the name into its file beside the volume: the account's, never a character's. */
+    static void setPlayer(VoiceChat voice, Entry entry, double volume) {
+        voice.playerVolume(entry.player(), entry.account(), volume);
     }
 
     /** The mute button: silent, or back to what it was. Kept at once. */

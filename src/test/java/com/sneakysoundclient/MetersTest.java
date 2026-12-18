@@ -55,4 +55,40 @@ class MetersTest {
         assertTrue(meters.heard("a", Meters.HOLD_NANOS - 1));
         assertFalse(meters.heard("a", Meters.HOLD_NANOS));
     }
+
+    @Test
+    void whatIsNotANumberIsIgnoredAndTheMeterGoesOn() {
+        Meters meters = new Meters();
+        for (double odd : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) meters.add("a", odd, 0);
+        assertFalse(meters.heard("a", 0));
+        meters.add("a", 1, 0);
+        meters.add("a", Double.NaN, 1);
+        assertEquals(1, meters.level("a", 0));
+    }
+
+    @Test
+    void clearingForgetsWhatWasReportedAndOldRowsAreDropped() {
+        Meters meters = new Meters();
+        meters.add("a", 1, 0);
+        assertTrue(meters.heard("a", 0));
+        meters.add("b", 1, 0); // not taken yet
+        meters.clear();
+        assertFalse(meters.heard("a", 0));
+        assertFalse(meters.heard("b", 0));
+        meters.add("c", 1, 0);
+        meters.tick(0);
+        assertEquals(1, meters.size());
+        meters.tick(Meters.HOLD_NANOS);
+        assertEquals(0, meters.size());
+    }
+
+    @Test
+    void reportsNobodyTakesAreDroppedPastALimit() {
+        Meters meters = new Meters();
+        for (int i = 0; i < Meters.MOST_WAITING; i++) meters.add("a", 1, 0);
+        meters.add("late", 1, 0);
+        assertFalse(meters.heard("late", 0));
+        meters.add("late", 1, 0); // taken now, so there is room again
+        assertTrue(meters.heard("late", 0));
+    }
 }

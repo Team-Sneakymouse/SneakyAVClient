@@ -105,6 +105,9 @@ final class VoiceEngine {
     private record Moving(double x0, double y0, double z0, double x, double y, double z, long at) {
     }
 
+    private record Heard(float peak, long atNanos) {
+    }
+
     private static final class Voice {
         final VoiceOps.Play play;
         VoiceOps.Place place;
@@ -122,6 +125,8 @@ final class VoiceEngine {
         long startFrame;
         long nextFrame;
         boolean saidPlaying;
+        /** What its blocks will be heard as, while it hasn't started: null once it has. */
+        List<Heard> unstarted;
         boolean filled;
         /** Fades out what's with the speaker already: from frame {@link #outAt}, from how loud it was then. */
         long outAt = Long.MAX_VALUE;
@@ -620,12 +625,14 @@ final class VoiceEngine {
         if (voice.stop != null) voice.track.stop(frameAt(voice.stop.atNanos()), frames(voice.stop.fadeMillis()));
         voice.startFrame = start;
         voice.nextFrame = start;
+        voice.unstarted = new ArrayList<>();
         fill(voice, place(voice));
         if (start - now() < TOO_LATE) { // that took too long
             fail(id, VoiceOps.LATE, "too busy to start it in time");
             return false;
         }
         voice.out.start(start);
+        meterStarted(voice);
         return true;
     }
 
@@ -679,18 +686,39 @@ final class VoiceEngine {
                 return;
             }
             voice.out.queue(block);
-            if (heard && around.metering()) meter(voice);
+            if (heard) meter(voice);
             voice.nextFrame += VoiceTrack.BLOCK;
         }
     }
 
-    /** What the block just queued will be heard as: nothing of it out of range, which counts as not arriving. */
+    /**
+     * What the block just queued will be heard as: nothing of it out of range, which counts as not arriving. Whatever
+     * goes wrong here only loses the meter, never the voice.
+     */
     private void meter(Voice voice) {
-        float near = nearness(voice);
-        if (near <= 0) return;
-        float peak = 0;
-        for (float sample : block) peak = Math.max(peak, Math.abs(sample));
-        around.heard(voice.play.slider(), peak * voice.outGain * near, Speaker.nanos(voice.nextFrame) - deviceOffset);
+        try {
+            if (!around.metering()) return;
+            float near = nearness(voice);
+            if (near <= 0) return;
+            float peak = 0;
+            for (float sample : block) peak = Math.max(peak, Math.abs(sample));
+            Heard level = new Heard(peak * voice.outGain * near, Speaker.nanos(voice.nextFrame) - deviceOffset);
+            if (voice.unstarted != null) voice.unstarted.add(level);
+            else around.heard(voice.play.slider(), level.peak(), level.atNanos());
+        } catch (Throwable e) {
+            // nothing to do
+        }
+    }
+
+    /** The blocks queued before the start have nothing to be heard by until it has started. */
+    private void meterStarted(Voice voice) {
+        List<Heard> held = voice.unstarted;
+        voice.unstarted = null;
+        try {
+            for (Heard level : held) around.heard(voice.play.slider(), level.peak(), level.atNanos());
+        } catch (Throwable e) {
+            // as in meter()
+        }
     }
 
     /** How much distance leaves of it, as the speaker does it: in a straight line to nothing at its range. */

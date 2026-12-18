@@ -1,11 +1,17 @@
 package com.sneakysoundclient;
 
+import com.sneakysoundclient.voice.VoiceChat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -67,5 +73,19 @@ class MixerVolumesTest {
         volumes.remember("player:someone", 0.5);
         MixerVolumes.write(dir.resolve("mix.json"), volumes);
         assertFalse(volumes.takeChanged());
+    }
+
+    @Test
+    void onlyTheAccountsNameGoesToVoiceChat() {
+        UUID id = new UUID(1, 2);
+        List<MixerModel.Row> rows = MixerModel.players(List.of(new MixerModel.Person(id, "steve", "Aldric the Bold", false)), "", Set.of());
+        List<Object> given = new ArrayList<>();
+        VoiceChat voice = (VoiceChat) Proxy.newProxyInstance(VoiceChat.class.getClassLoader(), new Class<?>[] {VoiceChat.class},
+                (proxy, method, args) -> {
+                    given.addAll(List.of(args));
+                    return null;
+                });
+        MixerVolumes.setPlayer(voice, (MixerModel.Entry) rows.getFirst(), 0.5);
+        assertEquals(List.of(id, "steve", 0.5), given);
     }
 }

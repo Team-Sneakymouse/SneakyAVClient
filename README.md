@@ -96,13 +96,15 @@ list's name, where it differs.
 mute, group and overall volume, fades and distance, so nothing shows for what is muted or out of range. A group's header
 adds up its sounds. It reads the signal before the sound device mixes it into its speakers (two speakers each get about
 4.5 dB less). **Heard now** beside the search box lists only the players and sounds there has been sound from in the last
-5 s, muted ones included; the list holds still while you drag or point at a row's controls.
+5 s, muted ones included; the list holds still while you drag or point at a row's controls, but the names stay
+current. It is off on a tab whose levels this voice chat version doesn't give.
 
 What the meters can't know, because voice chat doesn't say:
 
 - "Everything else" has no meter, and "Heard now" never lists it, so an empty list doesn't mean nothing is playing.
 - A server sound still on voice chat that comes from a place shows its full level anywhere in range.
 - A whisper fades with distance on the meter as normal speech does.
+- Voice chat's last level can be up to 250 ms old, so a short sound's peak stays a little longer.
 - Of several voice chat sounds on one slider, the meter shows the latest, not their sum.
 
 Closing a voice chat screen opened from the menu, by its Back button or Escape, comes back to the menu.

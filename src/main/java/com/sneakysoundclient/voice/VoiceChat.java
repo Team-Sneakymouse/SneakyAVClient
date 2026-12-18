@@ -88,6 +88,12 @@ public interface VoiceChat {
      */
     double playerLevel(UUID player);
 
+    /** Whether {@link #playerLevel} works. */
+    boolean playerLevels();
+
+    /** Whether {@link #categoryLevel} works. */
+    boolean categoryLevels();
+
     /** As {@link #playerLevel}, for a category a server plugin registered. */
     double categoryLevel(String category);
 
