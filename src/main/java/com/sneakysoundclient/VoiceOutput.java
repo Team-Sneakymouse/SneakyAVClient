@@ -1,5 +1,7 @@
 package com.sneakysoundclient;
 
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 /**
@@ -8,12 +10,24 @@ import java.util.function.Consumer;
  */
 public interface VoiceOutput {
 
-    /** Opens a client-local, unpositioned channel that takes 960-sample 48 kHz mono frames. */
-    Consumer<short[]> openChannel();
+    /**
+     * The client-local, unpositioned channel of playback slot {@code slot} (one per playing thread), which takes
+     * 960-sample 48 kHz mono frames. Always the same channel id for a slot ({@link #slotId}): voice chat keeps a thread,
+     * a speaker and a decoder per channel id for a while after it was last used, so plays reuse a few, never one each.
+     */
+    Consumer<short[]> channel(int slot);
 
-    /** Whether the player has voice chat turned off (or hasn't set it up yet): nothing it plays is heard. */
-    default boolean disabled() {
-        return false;
+    /**
+     * Null if what it plays is heard; otherwise why not: voice chat turned off (or not set up yet), or not connected,
+     * when it takes the frames and drops them.
+     */
+    default String notReady() {
+        return null;
+    }
+
+    /** The fixed channel id of playback slot {@code slot}. */
+    static UUID slotId(int slot) {
+        return UUID.nameUUIDFromBytes(("sneakysoundclient:playback-slot:" + slot).getBytes(StandardCharsets.UTF_8));
     }
 
     static VoiceOutput get() {

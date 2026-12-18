@@ -38,7 +38,7 @@ class PlaybackTest {
 
     @BeforeEach
     void setUp() {
-        VoiceOutput.set(() -> frame -> { });
+        VoiceOutput.set(slot -> frame -> { });
         SneakySoundClient.cache = new FileCache(dir, new MusicFolders(List.of()), (c, t, h) -> { });
         // as the game's client thread: later, in order, and the condition is asked only then
         client = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -141,15 +141,15 @@ class PlaybackTest {
         java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
         VoiceOutput.set(new VoiceOutput() {
             @Override
-            public java.util.function.Consumer<short[]> openChannel() {
+            public java.util.function.Consumer<short[]> channel(int slot) {
                 return frame -> {
                     if (frames.incrementAndGet() == 5) off.set(true); // turned off a few frames in
                 };
             }
 
             @Override
-            public boolean disabled() {
-                return off.get();
+            public String notReady() {
+                return off.get() ? "voice chat is turned off" : null;
             }
         });
         String hash = cached(null);
@@ -159,7 +159,7 @@ class PlaybackTest {
 
         sent.clear();
         frames.set(0);
-        VoiceOutput.set(() -> frame -> {
+        VoiceOutput.set(slot -> frame -> {
             if (frames.incrementAndGet() == 5) throw new IllegalStateException("voice chat broke");
         });
         Playback.start(10L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
@@ -309,18 +309,62 @@ class PlaybackTest {
     }
 
     @Test
+    void manyShortPlaysUseNoMoreThanFourVoiceChannels() throws Exception {
+        java.util.Set<java.util.UUID> ids = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
+        VoiceOutput.set(slot -> {
+            ids.add(VoiceOutput.slotId(slot));
+            return frame -> frames.incrementAndGet();
+        });
+        String hash = cached(null);
+        for (long id = 1; id <= 50; id++) {
+            long now = System.nanoTime();
+            Playback.start(id, hash, now, 0L, 1f, false, "connection", now);
+            if (id % 4 == 0) {
+                assertTrue(until(() -> frames.get() > 0, 2 * SECOND));
+                for (long stop = id - 3; stop <= id; stop++) Playback.stop(stop);
+                assertTrue(until(() -> Playback.active() == 0, 2 * SECOND));
+            }
+        }
+        Playback.stopAll();
+        assertTrue(until(() -> Playback.active() == 0, 2 * SECOND));
+        assertTrue(ids.size() >= 1 && ids.size() <= 4, ids.size() + " channels for 50 plays");
+    }
+
+    @Test
+    void karaokeWithVoiceChatNotConnectedSaysSo() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
+        VoiceOutput.set(new VoiceOutput() {
+            @Override
+            public java.util.function.Consumer<short[]> channel(int slot) {
+                return frame -> frames.incrementAndGet();
+            }
+
+            @Override
+            public String notReady() {
+                return "voice chat is not connected";
+            }
+        });
+        String hash = cached(null);
+        Playback.start(9L, hash, System.nanoTime(), 0L, 1f, true, "connection", System.nanoTime());
+        assertTrue(until(() -> !sent.isEmpty() && Playback.active() == 0, 2 * SECOND));
+        assertEquals(List.of("FAILED 9 voice chat is not connected"), sent);
+        assertEquals(0, frames.get(), "no frame counted as heard");
+    }
+
+    @Test
     void karaokeWithVoiceChatTurnedOffSaysFailedNotStarted() throws Exception {
         // found on a real 26.2 client: SVC disabled (not set up) took the frames, played silence, and STARTED went
         List<short[]> frames = new CopyOnWriteArrayList<>();
         VoiceOutput.set(new VoiceOutput() {
             @Override
-            public java.util.function.Consumer<short[]> openChannel() {
+            public java.util.function.Consumer<short[]> channel(int slot) {
                 return frames::add;
             }
 
             @Override
-            public boolean disabled() {
-                return true;
+            public String notReady() {
+                return "voice chat is turned off";
             }
         });
         String hash = cached(null);
@@ -364,7 +408,7 @@ class PlaybackTest {
     void aClockChangeMidTrackDoesntMoveIt() throws Exception {
         String hash = cached(null);
         java.util.concurrent.atomic.AtomicInteger frames = new java.util.concurrent.atomic.AtomicInteger();
-        VoiceOutput.set(() -> frame -> frames.incrementAndGet());
+        VoiceOutput.set(slot -> frame -> frames.incrementAndGet());
         long start = System.nanoTime();
         Playback.start(9L, hash, start + SECOND / 5, 0L, 1f, false, "connection", start);
         assertTrue(until(() -> frames.get() > 0, 2 * SECOND));

@@ -54,6 +54,27 @@ public final class Playback implements Runnable {
     private static final long MAX_PAST_NANOS = (AudioDecoder.MAX_SECONDS + 60L) * 1_000_000_000L;
     static final float MAX_VOLUME = 8f;
     private static final int PLAYERS = 4;
+    /** Which of the {@link #PLAYERS} voice channel slots a play holds; guarded by itself. */
+    private static final boolean[] SLOTS = new boolean[PLAYERS];
+
+    /** A free slot: there's always one, as only {@link #PLAYERS} plays run at once. */
+    private static int claimSlot() {
+        synchronized (SLOTS) {
+            for (int i = 0; i < SLOTS.length; i++) {
+                if (!SLOTS[i]) {
+                    SLOTS[i] = true;
+                    return i;
+                }
+            }
+        }
+        throw new IllegalStateException("no free voice channel slot");
+    }
+
+    private static void releaseSlot(int slot) {
+        synchronized (SLOTS) {
+            SLOTS[slot] = false;
+        }
+    }
     private static final Map<Long, Playback> ACTIVE = new ConcurrentHashMap<>();
 
     /** Sends a message for a play once {@code still} says it's still wanted, at the moment it goes. Tests catch them here. */
@@ -345,15 +366,28 @@ public final class Playback implements Runnable {
         if (fromSample >= pcm.length) return; // past the end: nothing to play
         SneakySoundClient.LOGGER.info("Playing {} from sample {}{}", file.getFileName(), fromSample, karaoke ? " (karaoke)" : "");
         VoiceOutput output = VoiceOutput.get();
-        Consumer<short[]> channel = output == null ? null : output.openChannel();
+        if (output == null) {
+            fail("Simple Voice Chat isn't running");
+            return;
+        }
+        int slot = claimSlot();
+        try {
+            play(pcm, output, output.channel(slot));
+        } finally {
+            releaseSlot(slot);
+        }
+    }
+
+    private void play(Pcm pcm, VoiceOutput output, Consumer<short[]> channel) {
         if (channel == null) {
             fail("Simple Voice Chat isn't running");
             return;
         }
-        // with voice chat off, SVC takes the frames and plays nothing: karaoke would mute the singer for a track
-        // they can't hear
-        if (karaoke && output.disabled()) {
-            fail("voice chat is turned off");
+        // with voice chat off or not connected, SVC takes the frames and plays nothing: karaoke would mute the singer
+        // for a track they can't hear
+        String notReady = karaoke ? output.notReady() : null;
+        if (notReady != null) {
+            fail(notReady);
             return;
         }
         long next = Math.max(fromSample, positionAt(System.nanoTime()));
@@ -377,12 +411,14 @@ public final class Playback implements Runnable {
                 float v = s < pcm.length ? pcm.get((int) s) * volume : 0;
                 frame[i] = (short) Math.max(Short.MIN_VALUE, Math.min(Short.MAX_VALUE, v));
             }
-            channel.accept(frame);
-            lastFrame = System.nanoTime();
-            if (karaoke && output.disabled()) {
-                fail("voice chat is turned off");
+            // checked before the frame counts as heard: lost mid-track, the one FAILED that ends it
+            notReady = karaoke ? output.notReady() : null;
+            if (notReady != null) {
+                fail(notReady);
                 return;
             }
+            channel.accept(frame);
+            lastFrame = System.nanoTime();
             if (karaoke && !stopped && !failed.get() && startedQueued.compareAndSet(false, true)) {
                 send.send(connection, SneakySoundClient.bytes(SneakySoundClient.STARTED, out -> out.writeLong(playId)), () -> {
                     if (!current()) return false;
