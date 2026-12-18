@@ -167,4 +167,15 @@ class AudioDecoderTest {
         IOException e = assertThrows(IOException.class, () -> AudioDecoder.decode(file));
         assertEquals("Vorbis packet too big", e.getMessage());
     }
+
+    @Test
+    void aPacketUnderTheLimitWhoseLastPageStartsTheNextDecodes(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        // 1,045,445 bytes of packet, and 59,925 of the next on its last page: the pages since it began add up to more
+        // than 1 MiB, the packet itself doesn't
+        Path file = dir.resolve("nearlimit.ogg");
+        try (var in = new java.util.zip.GZIPInputStream(getClass().getResourceAsStream("/nearlimit.ogg.gz"))) {
+            java.nio.file.Files.copy(in, file);
+        }
+        assertTrue(AudioDecoder.decode(file).length > 44_100, "the audio after it");
+    }
 }

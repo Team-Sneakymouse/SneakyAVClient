@@ -148,8 +148,10 @@ public final class AudioDecoder {
                 if (result == 0) {
                     if (!feed(sync, in)) ended = true;
                 } else if (result == 1) {
-                    // JOrbis assembles a packet whole, however many pages it spans: bound what one can take
-                    if ((pending += page.body_len) > MAX_PACKET_BYTES) throw new IOException("Vorbis packet too big");
+                    // JOrbis assembles a packet whole, however many pages it spans: bound what one can take. The last
+                    // page may also hold the start of the next packet, so one page more is allowed here; the packet
+                    // itself is held to the limit exactly once it's out.
+                    if ((pending += page.body_len) > MAX_PACKET_BYTES + MAX_PAGE_BODY) throw new IOException("Vorbis packet too big");
                     stream.pagein(page);
                     while (true) {
                         int r = stream.packetout(packet);
@@ -221,6 +223,8 @@ public final class AudioDecoder {
     static final int MAX_COMMENTS = 1 << 16;
     /** One audio packet: real ones are a few kilobytes. */
     static final long MAX_PACKET_BYTES = 1L << 20;
+    /** The most an Ogg page can carry: 255 segments of 255 bytes. */
+    private static final int MAX_PAGE_BODY = 255 * 255;
     /** Floor 1 points JOrbis has room for (VIF_POSIT). */
     static final int MAX_FLOOR1_POSTS = 63;
     /** All the tables JOrbis's synthesis_init makes for a stream, estimated: real files take well under a megabyte. */
