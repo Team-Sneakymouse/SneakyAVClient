@@ -220,7 +220,7 @@ final class AudioScreen extends Screen {
             Config.maxVideoLines(VideoLimit.next(Config.maxVideoLines));
             b.setMessage(Component.literal(qualityLabel()));
         }).tooltip(Tooltip.create(Component.literal(
-                "The sharpest video screens send you. Lower it if TVs stutter on your connection."))).build();
+                "The sharpest video screens send you. Lower it if TVs stutter on your connection. Very large screens can't go below a quarter of their size."))).build();
         wide(rows, quality);
     }
 

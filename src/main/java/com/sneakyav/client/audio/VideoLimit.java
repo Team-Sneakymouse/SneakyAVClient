@@ -12,7 +12,7 @@ import java.util.List;
 /**
  * The most video lines the player wants (Settings: "Maximum video quality"), told to the server's SneakyScreens on
  * sneakyav:screens when they join and whenever they change it: one version byte, then the lines as a big-endian int,
- * 0 for Source (no limit). A server without SneakyScreens ignores it.
+ * 0 for Source (no limit). Only sent to a server that announced the channel.
  */
 public final class VideoLimit {
 
@@ -60,8 +60,8 @@ public final class VideoLimit {
 
     /** Tells the server the current choice, if we're on one. Client thread. */
     static void send() {
-        // No canSend() check: a Bukkit server may announce its channels after we join; we also send again when it does
-        if (Minecraft.getInstance().getConnection() == null) return;
+        // Only to a server that announced the channel (SneakyScreens); one that announces it later gets it then
+        if (Minecraft.getInstance().getConnection() == null || !ClientPlayNetworking.canSend(Payload.TYPE)) return;
         try {
             ClientPlayNetworking.send(new Payload(bytes(Config.maxVideoLines)));
         } catch (RuntimeException e) {

@@ -47,4 +47,14 @@ class VideoLimitTest {
         assertTrue(saved.contains("karaoke-latency-ms=200"), saved);
         assertTrue(saved.contains("max-video-lines=480"), saved);
     }
+
+    @Test
+    void aBrokenLatencyDoesNotLoseTheVideoLimit() {
+        java.util.Properties props = new java.util.Properties();
+        props.setProperty("karaoke-latency-ms", "invalid");
+        props.setProperty("max-video-lines", "360");
+        assertEquals(360, Config.readMaxVideoLines(props));
+        props.setProperty("max-video-lines", "lots");
+        assertEquals(0, Config.readMaxVideoLines(props));
+    }
 }

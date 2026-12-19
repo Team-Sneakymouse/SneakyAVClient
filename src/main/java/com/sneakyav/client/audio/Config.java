@@ -73,17 +73,22 @@ public final class Config {
         Path file = propertiesFile();
         try {
             Properties props = read(file);
+            maxVideoLines = readMaxVideoLines(props);
+            props.setProperty("max-video-lines", Integer.toString(maxVideoLines));
             karaokeLatencyMs = Integer.parseInt(props.getProperty("karaoke-latency-ms", "160").trim());
             props.setProperty("karaoke-latency-ms", Integer.toString(karaokeLatencyMs));
-            try {
-                maxVideoLines = VideoLimit.valid(Integer.parseInt(props.getProperty("max-video-lines", "0").trim()));
-            } catch (NumberFormatException e) {
-                maxVideoLines = 0;
-            }
-            props.setProperty("max-video-lines", Integer.toString(maxVideoLines));
             store(file, props);
         } catch (IOException | NumberFormatException e) {
             AudioModule.LOGGER.warn("Could not load {}: {}", file, e.toString());
+        }
+    }
+
+    /** The saved video limit; Source if it's missing or not one of the choices. */
+    static int readMaxVideoLines(Properties props) {
+        try {
+            return VideoLimit.valid(Integer.parseInt(props.getProperty("max-video-lines", "0").trim()));
+        } catch (NumberFormatException e) {
+            return 0;
         }
     }
 
