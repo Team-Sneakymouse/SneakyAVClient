@@ -16,9 +16,13 @@ import java.util.function.UnaryOperator;
 /** config/sneakyavclient.properties; written with defaults on first start. */
 public final class Config {
 
+    /** The most video lines the player wants from screens; 0 = Source (see {@link VideoLimit}). */
+    public static volatile int maxVideoLines = 0;
+
     public static volatile int karaokeLatencyMs = 160; // voice chat's 100 ms start buffer + our 40 ms lead + about 20 ms of device output
 
-    private static final String COMMENT = "SneakyAVClient: karaoke-latency-ms = your audio output latency, used to line vocals up with the track";
+    private static final String COMMENT = "SneakyAVClient: karaoke-latency-ms = your audio output latency, used to line vocals up with the track;"
+            + " max-video-lines = the sharpest video screens send you (0 = source, or 1080, 720, 480, 360)";
 
     /** Folders searched for songs before downloading them: config/sneakyavclient-music-folders.txt. */
     public static List<Path> musicFolders = List.of();
@@ -71,6 +75,12 @@ public final class Config {
             Properties props = read(file);
             karaokeLatencyMs = Integer.parseInt(props.getProperty("karaoke-latency-ms", "160").trim());
             props.setProperty("karaoke-latency-ms", Integer.toString(karaokeLatencyMs));
+            try {
+                maxVideoLines = VideoLimit.valid(Integer.parseInt(props.getProperty("max-video-lines", "0").trim()));
+            } catch (NumberFormatException e) {
+                maxVideoLines = 0;
+            }
+            props.setProperty("max-video-lines", Integer.toString(maxVideoLines));
             store(file, props);
         } catch (IOException | NumberFormatException e) {
             AudioModule.LOGGER.warn("Could not load {}: {}", file, e.toString());
@@ -124,6 +134,23 @@ public final class Config {
     static void storeKaraokeLatency(Path file, int ms) throws IOException {
         Properties props = read(file);
         props.setProperty("karaoke-latency-ms", Integer.toString(ms));
+        store(file, props);
+    }
+
+    /** Sets and saves the video limit (0 = Source) and tells the server. Client thread. */
+    static void maxVideoLines(int lines) {
+        maxVideoLines = VideoLimit.valid(lines);
+        try {
+            storeMaxVideoLines(propertiesFile(), maxVideoLines);
+        } catch (IOException e) {
+            AudioModule.LOGGER.warn("Could not save the video quality: {}", e.toString());
+        }
+        VideoLimit.send();
+    }
+
+    static void storeMaxVideoLines(Path file, int lines) throws IOException {
+        Properties props = read(file);
+        props.setProperty("max-video-lines", Integer.toString(lines));
         store(file, props);
     }
 

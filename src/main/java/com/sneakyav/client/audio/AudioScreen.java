@@ -155,6 +155,10 @@ final class AudioScreen extends Screen {
         return line;
     }
 
+    private static String qualityLabel() {
+        return "Maximum video quality: " + VideoLimit.label(Config.maxVideoLines);
+    }
+
     private static Button button(String label, Runnable press) {
         return Button.builder(Component.literal(label), b -> press.run()).build();
     }
@@ -212,6 +216,12 @@ final class AudioScreen extends Screen {
         menu.setWidth((rowWidth - 4) / 2);
         beside(rows, settings, menu);
         wide(rows, button("Change keys...", () -> minecraft.gui.setScreen(new KeyBindsScreen(this, minecraft.options))));
+        Button quality = Button.builder(Component.literal(qualityLabel()), b -> {
+            Config.maxVideoLines(VideoLimit.next(Config.maxVideoLines));
+            b.setMessage(Component.literal(qualityLabel()));
+        }).tooltip(Tooltip.create(Component.literal(
+                "The sharpest video screens send you. Lower it if TVs stutter on your connection."))).build();
+        wide(rows, quality);
     }
 
     /** A button for one of voice chat's screens. */

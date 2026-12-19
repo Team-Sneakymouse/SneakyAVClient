@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectio
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationNetworking;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.networking.v1.ServerboundPlayChannelEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -71,6 +72,10 @@ public final class AudioModule implements ClientModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SoundPayload.TYPE, SoundPayload.CODEC);
         ClientPlayNetworking.registerGlobalReceiver(SoundPayload.TYPE, (payload, context) -> receive(payload));
+        PayloadTypeRegistry.serverboundPlay().register(VideoLimit.Payload.TYPE, VideoLimit.Payload.CODEC);
+        ServerboundPlayChannelEvents.REGISTER.register((handler, sender, client, channels) -> {
+            if (channels.contains(VideoLimit.Payload.TYPE.id())) client.execute(VideoLimit::send);
+        });
 
         // HELLO in configuration too, so a server that knows it sees the mod before the player joins. Old servers ignore
         // it; the play-phase HELLO below still covers them.
@@ -91,6 +96,7 @@ public final class AudioModule implements ClientModInitializer {
             CharacterNames.LIVE.clear(); // now, before any NAMES of this session is read
             client.execute(Meters.LIVE::clear);
             client.execute(AudioScreen.RETURN::forget);
+            client.execute(VideoLimit::send);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             welcomed = false;

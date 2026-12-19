@@ -6,6 +6,10 @@ Optional Fabric client mod (Minecraft 26.2, 26.3 and 26.4: one jar) for the Snea
 in-game audio menu. It replaces SneakyVoiceMixer: remove that mod (Fabric refuses to start with both). It talks to the plugin on the
 channel `sneakysendsound:v1`, protocol version 1 (`docs/companion-protocol.md` in the plugin's repository).
 
+It also tells SneakyScreens the player's maximum video quality on `sneakyav:screens`, on join, when the server registers
+that channel, and when the player changes it: one version byte (1), then the most picture lines as a big-endian int
+(0 = Source, else 1080, 720, 480 or 360). Saved as `max-video-lines` in `config/sneakyavclient.properties`.
+
 What it does:
 
 - Says `HELLO` during configuration (so a current server knows about the mod before the player spawns) and again on
