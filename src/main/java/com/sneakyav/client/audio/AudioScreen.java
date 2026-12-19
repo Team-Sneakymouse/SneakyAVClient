@@ -40,7 +40,7 @@ import java.util.function.UnaryOperator;
 final class AudioScreen extends Screen {
 
     private enum Tab {
-        AUDIO("Audio"), PLAYERS("Players"), SOUNDS("Server sounds"), SONGS("Songs");
+        SETTINGS("Settings"), PLAYERS("Players"), SOUNDS("Server sounds"), SONGS("Songs");
 
         private final String title;
 
@@ -60,7 +60,7 @@ final class AudioScreen extends Screen {
     static final MenuReturn RETURN = new MenuReturn();
 
     // Kept for the session
-    private static Tab shown = Tab.AUDIO;
+    private static Tab shown = Tab.SETTINGS;
     private static boolean choosingFolder;
     private static String folderProblem = "";
 
@@ -106,7 +106,7 @@ final class AudioScreen extends Screen {
                     graphics -> graphics.fill(x, 28, x + panel, height - 28, MixerView.PANEL)));
             rowWidth = Math.min(width - 30, 310);
             LinearLayout rows = LinearLayout.vertical().spacing(4);
-            if (shown == Tab.AUDIO) audio(rows);
+            if (shown == Tab.SETTINGS) audio(rows);
             else songs(rows);
             refresh.forEach(Runnable::run);
             scrollable(rows, scrolled);
