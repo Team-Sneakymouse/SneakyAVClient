@@ -1,156 +1,45 @@
 # SneakySoundClient
 
-Optional Fabric client mod (Minecraft 26.2, 26.3 and 26.4: one jar) for the SneakySendSound server plugin, with an
-in-game audio menu. It replaces SneakyVoiceMixer: remove that mod (Fabric refuses to start with both). Protocol:
-[`SneakySendSound/docs/companion-protocol.md`](https://github.com/Team-Sneakymouse/SneakySendSound/blob/main/docs/companion-protocol.md) (channel
-`sneakysendsound:v1`, version 1).
+A Fabric client mod for the Lords of Minecraft server. It adds an in-game audio menu and plays the server's music and
+sounds. The mod is optional: without it you still hear everything through Simple Voice Chat.
 
-What it does:
+## Install
 
-- Says `HELLO` during configuration (so a current server knows about the mod before the player spawns) and again on
-  join until `WELCOME` (for older servers), and keeps a server clock offset (PING every 2 s, 5 quick ones after
-  `WELCOME`, lowest RTT of the last 10; PONGs are timed when they arrive on the network thread). If PONGs stop for
-  10 s (the server's plugin was reloaded), it says `HELLO` again, at most 30 times.
-- Caches offered sound files in `<gameDir>/sneakysendsound-cache/<sha256>.<ext>` and only downloads (`WANT`) what it
-  doesn't already have. It takes chunks only for a file it asked for on that connection, up to the size offered (at
-  most 256 MiB, 4 downloads at once; one that takes no new chunk for 30 s is dropped, checked every few seconds), writes
-  them straight to a new temp file (never through a link) and keeps the cache under 1 GiB, downloads in progress
-  included, removing the files used longest ago. If it can't look through the cache folder, it downloads nothing new
-  until a look works (it skips the look while it knows it's under the quota by what it stored itself). Partial
-  downloads are deleted when the game closes or the connection ends. A download finished after a disconnect isn't kept. Only files it
-  made are ever removed, and not ones it just said `HAVE` for or is playing (held from when the play finds the file
-  until it ends). Nothing is done in a cache folder that is a link, checked before each operation; that stops
-  mistakes and other programs' links, not a local attacker who swaps the folder between check and use (one who can
-  already runs as you). A cached file counts only while it's still there at its size. `HAVE`,
-  `WANT`, `VOCAL`, `STARTED` and `FAILED` go only to the server that the request or `PLAY` came from.
-- On `PLAY`, decodes the file, chosen by its first bytes (`OggS`, or `RIFF`…`WAVE`) and never by its name: Ogg Vorbis
-  via JOrbis, as vanilla does; WAV read here, never through Java Sound, and only uncompressed PCM (format 1, or
-  EXTENSIBLE with the PCM subformat) at 8, 16 or 24 bits, at most 1024 chunks before the audio, a data length of 0
-  or 0xFFFFFFFF meaning to the end of the file; anything else is turned down. At most 10 minutes, 8-192 kHz,
-  8 channels; an Ogg whose comment or setup header asks for more than it holds, or for codebooks or residue tables
-  over a few tens of MB, is turned down before JOrbis reads it), streaming it through downmix and resampling into 48 kHz mono 16-bit, with 128 MiB for all decoded audio
-  together. A file is decoded once however many plays want it at the same time, and a decode nobody waits for any
-  more is cancelled. It plays it
-  through a client-local Simple Voice Chat static channel (volume category `sendsound`; one fixed channel per
-  playback slot, at most 4, reused by every play), timed by this client's own
-  monotonic clock: the server clock is read once, to place the start, so later clock changes don't move the track.
-  Late starts skip ahead. Plays share 4 threads; one whose file, clock or decoding isn't ready 30 s after the `PLAY`
-  arrived gives up, even while it waits for a thread. A `PLAY` with a volume that isn't above 0, a negative start, or
-  a start over 30 s after it arrived or more than the longest track ago is turned down.
-- Voices (`VOICES`): plays a server's songs and effects from their cached files instead of as voice chat, where and as
-  loud as voice chat would: at a point, on an entity (on its loaded position) or flat, with the server's fades, and
-  with your voice chat volume for the voice's slider. It opens the sound device voice chat
-  plays on, apart from Minecraft's and voice chat's own, while you're on such a server, and follows your choice of
-  device within a second. A song's file is decoded a little ahead as it plays, so it takes no more memory than an
-  effect. At most 32 at once. While the engine can't play (no voice chat installed, no sound device, an OpenAL without
-  what it needs) it tells the server, which goes back to voice chat, and it tries the device again in a while, or at
-  once when you choose another. Every 2 s it tells the server which voices it has, so one that got lost on the way
-  goes back to voice chat too, and it ends them itself when the game stands still for 4 s.
-  Known limits: a sound device that takes the sound and loses it without an error (some virtual ones) isn't noticed, so
-  voices are silent there until you choose another; and Simple Voice Chat's own recordings don't have the voices this
-  mod plays, as they never reach voice chat.
-- Karaoke: says `STARTED` once the track is audible (the server mutes your normal voice then), and `FAILED` with a
-  reason at most once: before `STARTED`, or after it if playing stops other than at the track's end (voice chat
-  turned off, an error), so the server unmutes. A play that ends before its first frame, or on its own before its
-  `STARTED` went out, says `FAILED` too, and so does one while voice chat is turned off or not set up yet (it would
-  play nothing). After a `STOP` nothing is said. Nothing queued for a play
-  goes once it's stopped. While a frame of the track went out in the last 100 ms, and after the track ends on its own
-  for the output latency (`karaoke-latency-ms`) and two frames more (about 200 ms by default; a `STOP`, a disconnect
-  or voice chat stopping ends that at once), each mic frame from SVC's `ClientSoundEvent` (SVC fires it only for what it
-  sends to the server itself: push-to-talk held or voice activated, not muted or disabled) is Opus-encoded
-  (Concentus, bundled) and sent as `VOCAL`, stamped with the track position you were hearing.
+You need:
 
-Simple Voice Chat is optional: without it the mod still caches files, but playback and karaoke are off.
+- Minecraft 26.2 to 26.4 with [Fabric](https://fabricmc.net/use/) (Java 25)
+- [Fabric API](https://modrinth.com/mod/fabric-api)
+- [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat), for sound, voice and karaoke
 
-Config: `config/sneakysoundclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
-
-Music folders: `config/sneakysoundclient-music-folders.txt`, one folder per line (created with instructions on first
-start; the Songs tab adds and removes folders at once). Before downloading a song, the mod looks there (and in subfolders) for a file with exactly the server's bytes:
-same size, same SHA-256. A match plays from where it is and is never downloaded or copied. Only files of the offered size
-are read, so a big library costs one folder walk, repeated at most once a minute when a song isn't found. The file must be
-the identical file the server has (for example, downloaded from the same place); the same song encoded differently won't
-match. The folders' contents are never written to.
+Download the jar from [Releases](https://github.com/Team-Sneakymouse/SneakySoundClient/releases) and put it in your
+`mods` folder. If you have SneakyVoiceMixer, remove it first. Your volumes carry over.
 
 ## Audio menu
 
-Opened by Simple Voice Chat's menu key (**V** unless you changed it); without voice chat it's the same key binding, so a
-change carries over. Nothing is rebound: without this mod voice chat behaves as before. Alt+V and Ctrl+Alt+V stay voice
-chat's (debug overlay, setup reset), as does V until its first-time setup is done. Its other keys are its own.
+Press **V** to open it (the same key as Simple Voice Chat's menu, so it follows your key binding).
 
-- **Audio**: speaker and microphone, microphone and all sound on or off, voice chat's settings and menu (groups,
-  recording), and the game's key binds.
-- **Players**: every other player with their head and a volume slider, as "Character name (AccountName)", searchable by
-  either. A long name gets most of the row and the account's is cut short; hover over the name to see both in full. Those in voice range (the server's voice distance, or your voice chat group) come first. A talking player's
-  name is green.
-- **Server sounds**: the volume sliders server plugins registered, plus "Everything else", in groups.
-- **Songs**: whether the server has the plugin and what plays its sounds, downloads in progress, deleting saved songs
-  (not ones in use, just promised to the server, or inside one of your music folders), the headphone delay, and your
-  music folders. Folders are added with the system's folder dialog on 26.2; 26.3 and later have none, so drag a folder
-  onto the game window (that works on 26.2 too).
+- **Audio:** choose your speaker and microphone, mute either, and open voice chat's own settings.
+- **Players:** a volume slider for each player, shown with their head and character name.
+- **Server sounds:** volume sliders for music, vehicles and other sounds. Each appears once you have heard it.
+- **Songs:** downloads, saved songs, headphone delay and music folders.
 
-**Character names** come from the server (`NAMES`). Once it has sent one, nothing else is used: someone it gives no
-name (no character, `/hidename`, vanished) shows as their account name alone. A server that sends none leaves the tab
-list's name, where it differs.
+Drag a slider to set it, or right-click it for 100%. The strip under each slider shows how loud it is right now.
+**Heard now** lists only the players and sounds you are hearing.
 
-**Meters**: under each slider, what you are hearing from that row now, on a dB scale down to -60: after its volumes,
-mute, group and overall volume, fades and distance, so nothing shows for what is muted or out of range. A group's header
-adds up its sounds. It reads the signal before the sound device mixes it into its speakers (two speakers each get about
-4.5 dB less). **Heard now** beside the search box lists only the players and sounds there has been sound from in the last
-5 s, muted ones included; the list holds still while you drag or point at a row's controls, but the names stay
-current. It is off on a tab whose levels this voice chat version doesn't give.
+## Songs on your computer
 
-What the meters can't know, because voice chat doesn't say:
+The server can send you songs that play often, such as district music. Each is downloaded once and then played from your
+computer. They are kept in `sneakysendsound-cache` in your game folder, up to 1 GiB, and you can delete them in the
+**Songs** tab.
 
-- "Everything else" has no meter, and "Heard now" never lists it, so an empty list doesn't mean nothing is playing.
-- A server sound still on voice chat that comes from a place shows its full level anywhere in range.
-- A whisper fades with distance on the meter as normal speech does.
-- Voice chat's last level can be up to 250 ms old, so a short sound's peak stays a little longer.
-- Of several voice chat sounds on one slider, the meter shows the latest, not their sum.
+If you already have the exact same file, add its folder in the **Songs** tab and the mod plays it from there.
 
-Closing a voice chat screen opened from the menu, by its Back button or Escape, comes back to the menu.
+## Karaoke
 
-On both volume tabs drag a slider to set it (it snaps to 100%, at most 400%), right-click it for 100%; the far left
-mutes. **Mute** silences a row and **Unmute** puts its old volume back, also after a restart. Click a header to fold it.
-Server sounds lists a slider once this player has heard something on it, and from then on whenever the server has it, so
-nothing is given away early and nothing old stays. A group is only there while it has one. Which were heard is in
-`config/sneakysoundclient-heard-sliders.txt`. Voice chat's own screen lists every slider the server has shown anyone.
-A group has a volume on its header, and each slider in it is a share of that: music at 50% with Brickton at 50% plays
-Brickton at 25%.
+You sing along to a track on your own computer, and everyone else hears your voice and the music together. If your
+voice is out of time, change the headphone delay in the **Songs** tab.
 
-| Group | Sliders whose id is |
-|---|---|
-| Background music | `music` or `music_...` |
-| Vehicles | `vehicle_...` |
-| Paladins | `paladin_...` |
-| Environment | `env_...`, and `birds` |
-| Boom boxes and jukeboxes | `boom_boxes`, `jukeboxes` |
-| Other sounds | anything else; no group volume |
+## More
 
-The volumes are Simple Voice Chat's, so its own screen shows the same. Group volumes, shares and what muted rows go back
-to are in `config/sneakyvoicemixer.json` (SneakyVoiceMixer's file, so its volumes carry over). A grouped slider moved in
-voice chat's own screen keeps its new volume (in a muted group it is put back); at any other time this mod's values win.
-
-The menu reaches voice chat's screens and volumes through its internal classes (checked with 2.6.28; all of it in
-`voice/SvcReflection.java`). What another version doesn't have is greyed out; the rest works.
-
-## Build
-
-Java 25:
-
-```
-./gradlew build
-```
-
-The jar is `build/libs/sneakysoundclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
-(`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't obfuscated, so the same classes work on each; compiling
-against a newer version gives byte-identical classes. What does differ between these versions is handled at run time:
-the drawing methods (`Canvas`), key and mouse button codes (looked up by name, never the constants) and the folder
-dialog. The mod has no mixins. Check a new version the same way before
-widening the range, for example:
-
-```
-./gradlew build -Pminecraft_version=26.4 -Pfabric_api_version=0.169.2+26.4
-```
-
-Building for 26.4 needs Loom 1.19.7 and Gradle 9.8 (set in `build.gradle` and the wrapper). If a version ever needs
-different code, build one jar per version from branches with their own `minecraft_version` and range.
+- [How it works](docs/TECHNICAL.md): playback, limits, settings files, and building for other versions
+- Build: `./gradlew build` with Java 25. The jar is in `build/libs`.
