@@ -1,5 +1,7 @@
 package com.sneakyav.client.audio.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.sneakyav.client.audio.Ears;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -9,7 +11,6 @@ import org.joml.Vector3fc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * Simple Voice Chat listens from the camera, and leaves out what is out of range of it: in third person that can be the
@@ -21,33 +22,33 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Mixin(targets = "de.maxhenkel.voicechat.voice.client.camera.CameraTracker", remap = false)
 abstract class VoiceChatCameraMixin {
 
-    @Redirect(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;position()Lnet/minecraft/world/phys/Vec3;"), require = 0)
-    private Vec3 sneakyavclient$position(Camera camera) {
+    @WrapOperation(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;position()Lnet/minecraft/world/phys/Vec3;"), require = 0)
+    private Vec3 sneakyavclient$position(Camera camera, Operation<Vec3> theirs) {
         Ears.Pose ears = Ears.now();
-        return ears == null ? camera.position() : ears.position();
+        return ears == null ? theirs.call(camera) : ears.position();
     }
 
-    @Redirect(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;forwardVector()Lorg/joml/Vector3fc;"), require = 0)
-    private Vector3fc sneakyavclient$forward(Camera camera) {
+    @WrapOperation(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;forwardVector()Lorg/joml/Vector3fc;"), require = 0)
+    private Vector3fc sneakyavclient$forward(Camera camera, Operation<Vector3fc> theirs) {
         Ears.Pose ears = Ears.now();
-        return ears == null ? camera.forwardVector() : ears.forward();
+        return ears == null ? theirs.call(camera) : ears.forward();
     }
 
-    @Redirect(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;upVector()Lorg/joml/Vector3fc;"), require = 0)
-    private Vector3fc sneakyavclient$up(Camera camera) {
+    @WrapOperation(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;upVector()Lorg/joml/Vector3fc;"), require = 0)
+    private Vector3fc sneakyavclient$up(Camera camera, Operation<Vector3fc> theirs) {
         Ears.Pose ears = Ears.now();
-        return ears == null ? camera.upVector() : ears.up();
+        return ears == null ? theirs.call(camera) : ears.up();
     }
 
-    @Redirect(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;yRot()F"), require = 0)
-    private float sneakyavclient$yRot(Camera camera) {
+    @WrapOperation(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;yRot()F"), require = 0)
+    private float sneakyavclient$yRot(Camera camera, Operation<Float> theirs) {
         Ears.Pose ears = Ears.now();
-        return ears == null ? camera.yRot() : ears.yRot();
+        return ears == null ? theirs.call(camera) : ears.yRot();
     }
 
-    @Redirect(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;getCameraEntity()Lnet/minecraft/world/entity/Entity;"), require = 0)
-    private Entity sneakyavclient$entity(Minecraft game) {
+    @WrapOperation(method = "update", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;getCameraEntity()Lnet/minecraft/world/entity/Entity;"), require = 0)
+    private Entity sneakyavclient$entity(Minecraft game, Operation<Entity> theirs) {
         Ears.Pose ears = Ears.now();
-        return ears == null ? game.getCameraEntity() : ears.entity();
+        return ears == null ? theirs.call(game) : ears.entity();
     }
 }

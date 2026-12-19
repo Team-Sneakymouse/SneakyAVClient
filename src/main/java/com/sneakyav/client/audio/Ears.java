@@ -3,7 +3,9 @@ package com.sneakyav.client.audio;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -35,6 +37,11 @@ public final class Ears {
         Entity watched = game.getCameraEntity();
         Entity head = player.isSpectator() && watched != null ? watched : player;
         float part = time.getGameTimeDeltaPartialTick(true);
+        if (head instanceof LivingEntity sleeper && sleeper.isSleeping()) { // as the game shows it: up from the pillow
+            Direction bed = sleeper.getBedOrientation();
+            pose = of(head, head.getEyePosition(part), 0, bed == null ? 0 : bed.toYRot() - 180);
+            return;
+        }
         pose = of(head, head.getEyePosition(part), head.getViewXRot(part), head.getViewYRot(part));
     }
 
