@@ -6,6 +6,7 @@
 	"description": "Audio menu, music and karaoke for the Lords of Minecraft server, with Simple Voice Chat.",
 	"authors": ["Mezrus"],
 	"license": "GPL-3.0-only",
+	"icon": "assets/sneakyavclient/icon.png",
 	"environment": "client",
 	"entrypoints": {
 		"client": ["com.sneakyav.client.audio.AudioModule"],
