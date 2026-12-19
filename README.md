@@ -43,3 +43,9 @@ voice is out of time, change the headphone delay in the **Songs** tab.
 
 - [How it works](docs/TECHNICAL.md): playback, limits, settings files, and building for other versions
 - Build: `./gradlew build` with Java 25. The jar is in `build/libs`.
+
+## Licence
+
+[GPL-3.0](LICENSE): anyone may use, share and change this mod. If you share a changed version, share its source under the
+same licence. The jar includes [JOrbis](https://github.com/ymnk/jorbis) (LGPL) and
+[Concentus](https://github.com/lostromb/concentus) (BSD); their licences are in `licenses/`.

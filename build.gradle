@@ -37,6 +37,11 @@ test {
 	useJUnitPlatform()
 }
 
+jar {
+	from("LICENSE")
+	from("licenses") { into "licenses" }
+}
+
 processResources {
 	inputs.property "version", project.version
 	filesMatching("fabric.mod.json") {
