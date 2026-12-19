@@ -72,6 +72,13 @@ are read, so a big library costs one folder walk, repeated at most once a minute
 the identical file the server has (for example, downloaded from the same place); the same song encoded differently won't
 match. The folders' contents are never written to.
 
+## Hearing from the player's head
+
+Simple Voice Chat listens from the camera, so in third person a sound close to the player could be out of range. This mod
+gives it the player's head and where that looks instead (`Ears`, `VoiceChatCameraMixin`), and plays its own voices the
+same way: every camera sounds like first person. A spectator hears from whoever they watch. Minecraft's own sounds still
+go by the camera. Voice chat versions that keep track of the camera differently (checked with 2.6.28) are left alone.
+
 ## Audio menu
 
 Opened by Simple Voice Chat's menu key (**V** unless you changed it); without voice chat it's the same key binding, so a
@@ -146,7 +153,7 @@ The jar is `build/libs/sneakyavclient-<version>.jar`. It is built against 26.2 a
 (`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't obfuscated, so the same classes work on each; compiling
 against a newer version gives byte-identical classes. What does differ between these versions is handled at run time:
 the drawing methods (`Canvas`), key and mouse button codes (looked up by name, never the constants) and the folder
-dialog. The mod has no mixins. Check a new version the same way before
+dialog. Its two mixins (`mixin/`) are for hearing from the player's head. Check a new version the same way before
 widening the range, for example:
 
 ```

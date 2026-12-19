@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "com.sneakyav.client.audio.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["CameraMixin", "VoiceChatCameraMixin"],
+	"injectors": { "defaultRequire": 1 }
+}

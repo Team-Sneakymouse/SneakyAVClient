@@ -1,6 +1,5 @@
 package com.sneakyav.client.audio;
 
-import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
@@ -67,16 +66,14 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
         return output == null ? 0f : output.volume(slider);
     }
 
-    /** As voice chat does, from the camera as it last was: a frame old at most, whichever thread asks. */
+    /** From the player's head, as voice chat does with {@link Ears}: a frame old at most. */
     @Override
     public float[] listener() {
-        Minecraft game = Minecraft.getInstance();
-        if (game.level == null || game.gameRenderer == null) return null;
-        Camera camera = game.gameRenderer.mainCamera();
-        if (camera == null || !camera.isInitialized()) return null;
-        Vec3 at = camera.position();
-        Vector3fc forward = camera.forwardVector();
-        Vector3fc up = camera.upVector();
+        Ears.Pose ears = Ears.now();
+        if (ears == null || Minecraft.getInstance().level == null) return null;
+        Vec3 at = ears.position();
+        Vector3fc forward = ears.forward();
+        Vector3fc up = ears.up();
         return new float[] {(float) at.x, (float) at.y, (float) at.z, forward.x(), forward.y(), forward.z(), up.x(), up.y(), up.z()};
     }
 
