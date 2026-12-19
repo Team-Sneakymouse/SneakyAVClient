@@ -1,4 +1,4 @@
-# How SneakySoundClient works
+# How SneakyAVClient works
 
 Details for developers. For installing and using the mod, see the [README](../README.md).
 
@@ -63,9 +63,9 @@ What it does:
 
 Simple Voice Chat is optional: without it the mod still caches files, but playback and karaoke are off.
 
-Config: `config/sneakysoundclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
+Config: `config/sneakyavclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
 
-Music folders: `config/sneakysoundclient-music-folders.txt`, one folder per line (created with instructions on first
+Music folders: `config/sneakyavclient-music-folders.txt`, one folder per line (created with instructions on first
 start; the Songs tab adds and removes folders at once). Before downloading a song, the mod looks there (and in subfolders) for a file with exactly the server's bytes:
 same size, same SHA-256. A match plays from where it is and is never downloaded or copied. Only files of the offered size
 are read, so a big library costs one folder walk, repeated at most once a minute when a song isn't found. The file must be
@@ -114,7 +114,7 @@ On both volume tabs drag a slider to set it (it snaps to 100%, at most 400%), ri
 mutes. **Mute** silences a row and **Unmute** puts its old volume back, also after a restart. Click a header to fold it.
 Server sounds lists a slider once this player has heard something on it, and from then on whenever the server has it, so
 nothing is given away early and nothing old stays. A group is only there while it has one. Which were heard is in
-`config/sneakysoundclient-heard-sliders.txt`. Voice chat's own screen lists every slider the server has shown anyone.
+`config/sneakyavclient-heard-sliders.txt`. Voice chat's own screen lists every slider the server has shown anyone.
 A group has a volume on its header, and each slider in it is a share of that: music at 50% with Brickton at 50% plays
 Brickton at 25%.
 
@@ -142,7 +142,7 @@ Java 25:
 ./gradlew build
 ```
 
-The jar is `build/libs/sneakysoundclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
+The jar is `build/libs/sneakyavclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
 (`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't obfuscated, so the same classes work on each; compiling
 against a newer version gives byte-identical classes. What does differ between these versions is handled at run time:
 the drawing methods (`Canvas`), key and mouse button codes (looked up by name, never the constants) and the folder

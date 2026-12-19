@@ -1,4 +1,4 @@
-# SneakySoundClient
+# SneakyAVClient
 
 A Fabric client mod for the Lords of Minecraft server. It adds an in-game audio menu and plays the server's music and
 sounds. The mod is optional: without it you still hear everything through Simple Voice Chat.
@@ -11,8 +11,9 @@ You need:
 - [Fabric API](https://modrinth.com/mod/fabric-api)
 - [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat), for sound, voice and karaoke
 
-Download the jar from [Releases](https://github.com/Team-Sneakymouse/SneakySoundClient/releases) and put it in your
-`mods` folder. If you have SneakyVoiceMixer, remove it first. Your volumes carry over.
+Download the jar from [Releases](https://github.com/Team-Sneakymouse/SneakyAVClient/releases) and put it in your
+`mods` folder. Remove SneakySoundClient and SneakyVoiceMixer first if you have them: this mod replaces
+both, and your settings and volumes carry over.
 
 ## Audio menu
 

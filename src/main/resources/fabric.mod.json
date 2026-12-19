@@ -1,15 +1,15 @@
 {
 	"schemaVersion": 1,
-	"id": "sneakysoundclient",
+	"id": "sneakyavclient",
 	"version": "${version}",
-	"name": "SneakySoundClient",
-	"description": "Companion client mod for SneakySendSound: cached, clock-synced music playback and karaoke over Simple Voice Chat.",
+	"name": "SneakyAVClient",
+	"description": "Audio menu, music and karaoke for the Lords of Minecraft server, with Simple Voice Chat.",
 	"authors": ["Mezrus"],
 	"license": "GPL-3.0-only",
 	"environment": "client",
 	"entrypoints": {
-		"client": ["com.sneakysoundclient.SneakySoundClient"],
-		"voicechat": ["com.sneakysoundclient.voice.SvcPlugin"]
+		"client": ["com.sneakyav.client.audio.AudioModule"],
+		"voicechat": ["com.sneakyav.client.audio.voice.SvcPlugin"]
 	},
 	"depends": {
 		"fabricloader": ">=0.19.3",
@@ -21,6 +21,7 @@
 		"voicechat": "*"
 	},
 	"breaks": {
-		"sneakyvoicemixer": "*"
+		"sneakyvoicemixer": "*",
+		"sneakysoundclient": "*"
 	}
 }
