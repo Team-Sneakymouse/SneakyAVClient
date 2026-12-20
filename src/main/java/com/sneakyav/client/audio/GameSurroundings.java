@@ -56,8 +56,14 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
     }
 
     @Override
-    public Speaker open(String device) {
-        return AlSpeaker.open(device);
+    public AudioType audioType() {
+        VoiceOutput output = VoiceOutput.get();
+        return output == null ? AudioType.NORMAL : output.audioType();
+    }
+
+    @Override
+    public Speaker open(String device, AudioType type) {
+        return AlSpeaker.open(device, type);
     }
 
     @Override

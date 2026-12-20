@@ -44,9 +44,10 @@ What it does:
   a start over 30 s after it arrived or more than the longest track ago is turned down.
 - Voices (`VOICES`): plays a server's songs and effects from their cached files instead of as voice chat, where and as
   loud as voice chat would: at a point, on an entity (on its loaded position) or flat, with the server's fades, and
-  with your voice chat volume for the voice's slider. It opens the sound device voice chat
+  with your voice chat volume for the voice's slider and your choice of voice chat's "3D audio type" (Reduced plays a flat
+  sound 1.5 to 3 dB louder than Normal, so ignoring it made songs drop as the mod took over). It opens the sound device voice chat
   plays on, apart from Minecraft's and voice chat's own, while you're on such a server, and follows your choice of
-  device within a second. A song's file is decoded a little ahead as it plays, so it takes no more memory than an
+  device and audio type within a second. A song's file is decoded a little ahead as it plays, so it takes no more memory than an
   effect. At most 32 at once. While the engine can't play (no voice chat installed, no sound device, an OpenAL without
   what it needs) it tells the server, which goes back to voice chat, and it tries the device again in a while, or at
   once when you choose another. Every 2 s it tells the server which voices it has, so one that got lost on the way
@@ -89,7 +90,8 @@ Opened by Simple Voice Chat's menu key (**V** unless you changed it); without vo
 change carries over. Nothing is rebound: without this mod voice chat behaves as before. Alt+V and Ctrl+Alt+V stay voice
 chat's (debug overlay, setup reset), as does V until its first-time setup is done. Its other keys are its own.
 
-- **Settings**: speaker and microphone, microphone and all sound on or off, voice chat's settings and menu (groups,
+- **Settings**: speaker and microphone, microphone and all sound on or off, voice chat's icons showing or hidden (its own
+  setting, also on its key), voice chat's settings and menu (groups,
   recording), the game's key binds, and the maximum video quality.
 - **Players**: every other player with their head and a volume slider, as "Character name (AccountName)", searchable by
   either. A long name gets most of the row and the account's is cut short; hover over the name to see both in full. Those in voice range (the server's voice distance, or your voice chat group) come first. A talking player's

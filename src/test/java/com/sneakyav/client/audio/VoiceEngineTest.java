@@ -258,8 +258,8 @@ class VoiceEngineTest {
         }
 
         @Override
-        public Speaker open(String device) {
-            return around.open(device);
+        public Speaker open(String device, AudioType type) {
+            return around.open(device, type);
         }
 
         @Override
@@ -408,13 +408,18 @@ class VoiceEngineTest {
     void anotherDeviceIsFollowedWithinASecond() throws Exception {
         Fake old = midSwitch();
         around.opener = () -> {
-            assertTrue(old.closed, "never two at once");
+            assertTrue(speaker.closed, "never two at once");
             return speaker = new Fake();
         };
         around.device = "Headphones";
         pass(1100);
         assertTrue(old.voices.getFirst().closed);
         assertEquals(List.of("ENGINE false", "ENGINE true"), sent().stream().filter(s -> s.startsWith("ENGINE")).toList());
+        around.type = AudioType.REDUCED; // plays in another way, so it's opened anew
+        old = speaker;
+        pass(1100);
+        assertTrue(old.closed && speaker != old);
+        assertEquals(List.of("ENGINE false", "ENGINE true"), sent());
         around.device = null; // voice chat is gone
         pass(1100);
         assertEquals(List.of("ENGINE false"), sent());

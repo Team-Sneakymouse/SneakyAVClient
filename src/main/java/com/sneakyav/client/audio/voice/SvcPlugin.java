@@ -2,6 +2,7 @@ package com.sneakyav.client.audio.voice;
 
 import com.sneakyav.client.audio.Karaoke;
 import com.sneakyav.client.audio.AudioModule;
+import com.sneakyav.client.audio.AudioType;
 import com.sneakyav.client.audio.VoiceOutput;
 import de.maxhenkel.voicechat.api.VoicechatClientApi;
 import de.maxhenkel.voicechat.api.VoicechatPlugin;
@@ -82,6 +83,11 @@ public final class SvcPlugin implements VoicechatPlugin {
             @Override
             public String device() {
                 return api.getClientConfig().getString("speaker", null);
+            }
+
+            @Override
+            public AudioType audioType() {
+                return AudioType.of(api.getClientConfig().getString("audio_type", ""));
             }
 
             @Override

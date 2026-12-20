@@ -38,6 +38,11 @@ public interface VoiceOutput {
         return null;
     }
 
+    /** The player's choice of how voice chat turns places into sound. */
+    default AudioType audioType() {
+        return AudioType.NORMAL;
+    }
+
     /** How much later voice chat is heard than with the buffer it has by default (the player can change it). */
     default long laterThanUsualNanos() {
         return 0L;

@@ -105,6 +105,7 @@ final class VoiceTesting {
         Long ticked;
         /** The player's choice of device; null for no voice chat. */
         volatile String device = "";
+        volatile AudioType type = AudioType.NORMAL;
         java.util.function.Supplier<Speaker> opener;
         /** The meters: whether they are looked at, what they were told, and whether telling them fails. */
         boolean metering, meterFails;
@@ -127,7 +128,12 @@ final class VoiceTesting {
         }
 
         @Override
-        public Speaker open(String device) {
+        public AudioType audioType() {
+            return type;
+        }
+
+        @Override
+        public Speaker open(String device, AudioType type) {
             return opener.get();
         }
 

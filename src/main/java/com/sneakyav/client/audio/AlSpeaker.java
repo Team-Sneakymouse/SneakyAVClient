@@ -20,14 +20,15 @@ import static org.lwjgl.openal.ALC11.alcGetInteger;
 import static org.lwjgl.openal.ALC11.alcOpenDevice;
 import static org.lwjgl.openal.EXTDisconnect.ALC_CONNECTED;
 import static org.lwjgl.openal.EXTFloat32.AL_FORMAT_MONO_FLOAT32;
+import static org.lwjgl.openal.EXTFloat32.AL_FORMAT_STEREO_FLOAT32;
 import static org.lwjgl.openal.SOFTDeviceClock.ALC_DEVICE_CLOCK_SOFT;
 import static org.lwjgl.openal.SOFTDeviceClock.alcGetInteger64vSOFT;
 import static org.lwjgl.openal.SOFTSourceStartDelay.alSourcePlayAtTimeSOFT;
 
 /**
  * A sound device opened for voices only, as voice chat opens its own: Minecraft's device and context aren't touched, and
- * nobody else can close this one. The engine's thread opens, uses and closes it. The distance model and the listener's
- * gain are voice chat's, so a voice is as loud here as there.
+ * nobody else can close this one. The engine's thread opens, uses and closes it. The distance model, the listener's gain
+ * and how a place is heard ({@link AudioType}) are voice chat's, so a voice is as loud here as there.
  */
 final class AlSpeaker implements Speaker {
 
@@ -40,6 +41,9 @@ final class AlSpeaker implements Speaker {
     private final long device;
     private final long context;
     private final LongPredicate setContext;
+    private final AudioType type;
+    /** As last given: position, forward and up. */
+    private float[] pose = {0, 0, 0, 0, 0, -1, 0, 1, 0};
     private final List<Source> sources = new ArrayList<>();
 
     /**
@@ -47,7 +51,7 @@ final class AlSpeaker implements Speaker {
      * does. Throws {@link IllegalStateException} if there's none, it can't do what's needed, or the last one isn't let
      * go of yet.
      */
-    static AlSpeaker open(String name) {
+    static AlSpeaker open(String name, AudioType type) {
         if (!freed()) throw new IllegalStateException("the last sound device can't be let go of");
         long device = name.isEmpty() ? 0 : alcOpenDevice(name);
         if (device == 0) {
@@ -55,12 +59,13 @@ final class AlSpeaker implements Speaker {
             device = alcOpenDevice((CharSequence) null);
         }
         if (device == 0) throw new IllegalStateException("no sound device");
-        return new AlSpeaker(device, null, EXTThreadLocalContext::alcSetThreadContext);
+        return new AlSpeaker(device, type, null, EXTThreadLocalContext::alcSetThreadContext);
     }
 
     /** Takes over {@code device}: it's closed with this, or if this can't be made. Tests give the last two. */
-    AlSpeaker(long device, IntBuffer attributes, LongPredicate setContext) {
+    AlSpeaker(long device, AudioType type, IntBuffer attributes, LongPredicate setContext) {
         this.device = device;
+        this.type = type;
         this.setContext = setContext;
         long made = 0;
         boolean current = false;
@@ -79,7 +84,7 @@ final class AlSpeaker implements Speaker {
             AL.setCurrentThread(al);
             if (!al.AL_SOFT_source_start_delay) throw new IllegalStateException("no scheduled starts in this OpenAL");
             if (!al.AL_EXT_FLOAT32) throw new IllegalStateException("no float samples in this OpenAL");
-            alDistanceModel(AL_LINEAR_DISTANCE);
+            alDistanceModel(type == AudioType.NORMAL ? AL_LINEAR_DISTANCE : AL_NONE);
             check("set up");
             ok = true;
         } finally {
@@ -125,6 +130,7 @@ final class AlSpeaker implements Speaker {
 
     @Override
     public void listener(float[] pose) {
+        this.pose = pose;
         alListener3f(AL_POSITION, pose[0], pose[1], pose[2]);
         alListenerfv(AL_ORIENTATION, new float[] {pose[3], pose[4], pose[5], pose[6], pose[7], pose[8]});
     }
@@ -158,6 +164,10 @@ final class AlSpeaker implements Speaker {
         private final ArrayDeque<Integer> free = new ArrayDeque<>();
         /** A block of it was played to the end. */
         private boolean played;
+        private float gain = 1f;
+        /** Unless {@link AudioType#NORMAL}: what distance leaves of it, and how much of it goes left and right. */
+        private float near = 1f;
+        private float[] sides = AudioType.even(1, 1);
 
         Source(int source) {
             this.source = source;
@@ -173,10 +183,20 @@ final class AlSpeaker implements Speaker {
             alSource3f(source, AL_POSITION, 0f, 0f, 0f);
             // as linear distance from nothing to nothing isn't a number
             alSourcef(source, AL_MAX_DISTANCE, 1f);
+            near = 1f;
+            sides = AudioType.even(1, 1);
+            alSourcef(source, AL_GAIN, gain);
         }
 
         @Override
         public void at(double x, double y, double z, float range) {
+            if (type != AudioType.NORMAL) { // OpenAL has it on the listener's head, and all of this goes into the sound
+                double dx = x - pose[0], dy = y - pose[1], dz = z - pose[2];
+                near = (float) Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / range);
+                if (type == AudioType.REDUCED) sides = AudioType.sides(pose, x, y, z);
+                alSourcef(source, AL_GAIN, gain * near);
+                return;
+            }
             alSourcei(source, AL_SOURCE_RELATIVE, AL_FALSE);
             alSource3f(source, AL_POSITION, (float) x, (float) y, (float) z);
             alSourcef(source, AL_MAX_DISTANCE, range);
@@ -194,9 +214,19 @@ final class AlSpeaker implements Speaker {
         @Override
         public void queue(float[] block) {
             int buffer = free.remove();
-            alBufferData(buffer, AL_FORMAT_MONO_FLOAT32, block, RATE);
+            if (type == AudioType.REDUCED) alBufferData(buffer, AL_FORMAT_STEREO_FLOAT32, stereo(block), RATE);
+            else alBufferData(buffer, AL_FORMAT_MONO_FLOAT32, block, RATE);
             alSourceQueueBuffers(source, buffer);
             check("queue a block");
+        }
+
+        private float[] stereo(float[] block) {
+            float[] both = new float[block.length * 2];
+            for (int i = 0; i < block.length; i++) {
+                both[2 * i] = block[i] * sides[0];
+                both[2 * i + 1] = block[i] * sides[1];
+            }
+            return both;
         }
 
         @Override
@@ -207,7 +237,8 @@ final class AlSpeaker implements Speaker {
 
         @Override
         public void gain(float gain) {
-            alSourcef(source, AL_GAIN, gain);
+            this.gain = gain;
+            alSourcef(source, AL_GAIN, gain * near);
         }
 
         @Override

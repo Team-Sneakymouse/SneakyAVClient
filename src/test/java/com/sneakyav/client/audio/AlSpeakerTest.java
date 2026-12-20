@@ -48,7 +48,7 @@ class AlSpeakerTest {
         attributes = BufferUtils.createIntBuffer(16).put(new int[] {
                 SOFTLoopback.ALC_FORMAT_CHANNELS_SOFT, SOFTLoopback.ALC_MONO_SOFT, SOFTLoopback.ALC_FORMAT_TYPE_SOFT, SOFTLoopback.ALC_FLOAT_SOFT,
                 ALC10.ALC_FREQUENCY, 48_000, SOFTHRTF.ALC_HRTF_SOFT, ALC10.ALC_FALSE, SOFTOutputLimiter.ALC_OUTPUT_LIMITER_SOFT, ALC10.ALC_FALSE, 0}).flip();
-        around.opener = () -> new AlSpeaker(device, attributes, EXTThreadLocalContext::alcSetThreadContext);
+        around.opener = () -> new AlSpeaker(device, AudioType.NORMAL, attributes, EXTThreadLocalContext::alcSetThreadContext);
         engine.welcomed(connection);
         engine.step();
         assertEquals("ENGINE true", around.sent.getLast());
@@ -163,7 +163,7 @@ class AlSpeakerTest {
         engine.step(); // lets go of this thread's
         try {
             long ours = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
-            IllegalStateException e = assertThrows(IllegalStateException.class, () -> new AlSpeaker(ours, attributes, c -> false));
+            IllegalStateException e = assertThrows(IllegalStateException.class, () -> new AlSpeaker(ours, AudioType.NORMAL, attributes, c -> false));
             assertTrue(e.getMessage().contains("context of its own"), e.getMessage());
             org.lwjgl.openal.AL.setCurrentThread(org.lwjgl.openal.AL.createCapabilities(ALC.createCapabilities(theirs)));
             assertEquals(context, ALC10.alcGetCurrentContext());
@@ -188,9 +188,9 @@ class AlSpeakerTest {
             works[0] = false;
             long ours = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
             if (setUp) {
-                new AlSpeaker(ours, attributes, setContext).close();
+                new AlSpeaker(ours, AudioType.NORMAL, attributes, setContext).close();
             } else {
-                assertThrows(IllegalStateException.class, () -> new AlSpeaker(ours, attributes, c -> {
+                assertThrows(IllegalStateException.class, () -> new AlSpeaker(ours, AudioType.NORMAL, attributes, c -> {
                     boolean done = setContext.test(c);
                     if (c != 0) { // an error the setting up finds
                         org.lwjgl.openal.AL.setCurrentThread(org.lwjgl.openal.AL.createCapabilities(ALC.createCapabilities(ours)));
@@ -201,7 +201,7 @@ class AlSpeakerTest {
             }
             assertTrue(EXTThreadLocalContext.alcGetThreadContext() != 0, "still this thread's");
             assertFalse(AlSpeaker.freed());
-            assertTrue(assertThrows(IllegalStateException.class, () -> AlSpeaker.open("")).getMessage().contains("let go"), "no other device meanwhile");
+            assertTrue(assertThrows(IllegalStateException.class, () -> AlSpeaker.open("", AudioType.NORMAL)).getMessage().contains("let go"), "no other device meanwhile");
             works[0] = true;
             assertTrue(AlSpeaker.freed());
             assertEquals(0, EXTThreadLocalContext.alcGetThreadContext());

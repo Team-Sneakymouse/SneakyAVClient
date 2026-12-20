@@ -63,8 +63,13 @@ final class VoiceEngine {
         /** The sound device voices should play on, empty for the system's default; null while there's none to play on. */
         String device();
 
+        /** How the player has voice chat turn places into sound. */
+        default AudioType audioType() {
+            return AudioType.NORMAL;
+        }
+
         /** Opens a sound device. Throws {@link IllegalStateException} if it can't be used. */
-        Speaker open(String device);
+        Speaker open(String device, AudioType type);
 
         /** Server time minus System.nanoTime(), or null while it isn't known. */
         Long serverOffset();
@@ -197,8 +202,9 @@ final class VoiceEngine {
     private boolean announced;
     private long saidAt;
     private boolean saidPing;
-    /** The device that was asked for, when it was opened, and when its choice was last looked at. */
+    /** The device and audio type that were asked for, when it was opened, and when those choices were last looked at. */
     private String device;
+    private AudioType type;
     private long openedAt;
     private long lookedAt;
     private long openAt;
@@ -371,7 +377,7 @@ final class VoiceEngine {
         }
     }
 
-    /** Opens the device while there's a server to play for, and follows the player's choice of it. */
+    /** Opens the device while there's a server to play for, and follows the player's choice of it and of the audio type. */
     private void device() {
         if (connection == null) {
             if (speaker != null) shut("not connected");
@@ -383,7 +389,7 @@ final class VoiceEngine {
         }
         if (now - lookedAt >= LOOK_NANOS) {
             lookedAt = now;
-            if (!Objects.equals(around.device(), device)) {
+            if (!Objects.equals(around.device(), device) || around.audioType() != type) {
                 if (speaker != null) shut("changing the sound device");
                 openAt = now; // also if the last one was to be tried again later: this one may work
                 pause = RETRY_NANOS / 2;
@@ -391,6 +397,7 @@ final class VoiceEngine {
         }
         if (speaker != null || now - openAt < 0) return;
         device = around.device();
+        type = around.audioType();
         openedAt = lookedAt = now;
         if (device == null) {
             notReady = "voice chat isn't there";
@@ -398,7 +405,7 @@ final class VoiceEngine {
             return;
         }
         try {
-            speaker = around.open(device);
+            speaker = around.open(device, type);
         } catch (Exception | LinkageError e) {
             AudioModule.LOGGER.info("Voices stay on voice chat: {}", e.toString()); // what went wrong stays in the log here
             failed("can't use this sound device");
