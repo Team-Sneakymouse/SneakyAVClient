@@ -61,6 +61,8 @@ public class SvcReflectionTest {
         assertNull(voice.muted());
         assertNull(voice.disabled());
         voice.disabled(false);
+        assertNull(voice.iconsHidden());
+        voice.iconsHidden(true);
         assertFalse(voice.playersSupported());
         assertFalse(voice.soundsSupported());
         assertEquals(List.of(), voice.players());
@@ -180,5 +182,55 @@ public class SvcReflectionTest {
         assertTrue(with(there).setupFinished());
         ConfigApi.config = null; // the call on it fails
         assertTrue(with(there).setupFinished());
+    }
+
+    /** As voice chat's config entries are: the types a caller sees are interfaces, and setting gives the entry back. */
+    public interface Entry<T> {
+        T get();
+
+        Entry<T> set(T value);
+
+        Entry<T> save();
+    }
+
+    private static final class Hidden implements Entry<Boolean> {
+        private boolean hidden, saved;
+
+        @Override
+        public Boolean get() {
+            return hidden;
+        }
+
+        @Override
+        public Entry<Boolean> set(Boolean value) {
+            hidden = value;
+            saved = false;
+            return this;
+        }
+
+        @Override
+        public Entry<Boolean> save() {
+            saved = true;
+            return this;
+        }
+    }
+
+    public static final class Settings {
+        public Entry<Boolean> hideIcons = new Hidden();
+    }
+
+    public static final class WithSettings {
+        public static Settings CLIENT_CONFIG = new Settings();
+    }
+
+    @Test
+    void theIconsAreHiddenAndShownAndThatIsSaved() {
+        SvcReflection voice = with(Map.of("VoicechatClient", WithSettings.class, "config.ClientConfig", Settings.class));
+        assertEquals(false, voice.iconsHidden());
+        for (boolean hidden : new boolean[] {true, false}) {
+            voice.iconsHidden(hidden);
+            assertEquals(hidden, voice.iconsHidden());
+            assertTrue(((Hidden) WithSettings.CLIENT_CONFIG.hideIcons).saved);
+        }
     }
 }

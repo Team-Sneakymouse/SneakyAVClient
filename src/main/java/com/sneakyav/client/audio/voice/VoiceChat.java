@@ -47,6 +47,12 @@ public interface VoiceChat {
 
     void disabled(boolean disabled);
 
+    /** Whether voice chat's icons (on the screen and over players) are hidden; null if this version can't say or change it. */
+    Boolean iconsHidden();
+
+    /** Takes effect at once and is saved, as with voice chat's own button and key. */
+    void iconsHidden(boolean hidden);
+
     boolean playersSupported();
 
     /** Everyone else on the server. */

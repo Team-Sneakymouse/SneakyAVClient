@@ -79,6 +79,13 @@ public final class SvcReflection implements VoiceChat {
     private record Disable(Method manager, Method get, Method set, Method canEnable) {
     }
 
+    /** An entry of voice chat's own config: the API's accessor can't change one. */
+    private record Entry(Field config, Field entry, Method get, Method set, Method save) {
+        Object of() throws ReflectiveOperationException {
+            return entry.get(config.get(null));
+        }
+    }
+
     private record Players(Method manager, Method states, Method id, Method name, Method group, Field config,
                            Method get, Method set, Method save) {
     }
@@ -108,6 +115,7 @@ public final class SvcReflection implements VoiceChat {
     private final Map<Page, Part<Constructor<?>>> screens = new EnumMap<>(Page.class);
     private final Part<Mute> mute;
     private final Part<Disable> disable;
+    private final Part<Entry> icons;
     private final Part<Players> players;
     private final Part<Sounds> sounds;
     private final Part<Labels> labels;
@@ -143,6 +151,11 @@ public final class SvcReflection implements VoiceChat {
         disable = new Part<>("sound switch", () -> new Disable(clientManager.get().getMethod("getPlayerStateManager"),
                 stateManager.get().getMethod("isDisabled"), stateManager.get().getMethod("setDisabled", boolean.class),
                 stateManager.get().getMethod("canEnable")));
+        icons = new Part<>("icon switch", () -> {
+            Field hide = type.apply("config.ClientConfig").get().getField("hideIcons");
+            return new Entry(voicechatClient.get().getField("CLIENT_CONFIG"), hide, hide.getType().getMethod("get"),
+                    hide.getType().getMethod("set", Object.class), hide.getType().getMethod("save"));
+        });
         players = new Part<>("player volumes", () -> {
             Class<?> state = type.apply("voice.common.PlayerState").get();
             return new Players(clientManager.get().getMethod("getPlayerStateManager"),
@@ -262,6 +275,19 @@ public final class SvcReflection implements VoiceChat {
     public void disabled(boolean disabled) {
         if (!disabled && !canEnable()) return;
         disable.call(null, d -> d.set.invoke(d.manager.invoke(null), disabled));
+    }
+
+    @Override
+    public Boolean iconsHidden() {
+        return icons.call(null, i -> (Boolean) i.get.invoke(i.of()));
+    }
+
+    @Override
+    public void iconsHidden(boolean hidden) {
+        icons.call(null, i -> {
+            i.set.invoke(i.of(), hidden);
+            return i.save.invoke(i.of());
+        });
     }
 
     @Override

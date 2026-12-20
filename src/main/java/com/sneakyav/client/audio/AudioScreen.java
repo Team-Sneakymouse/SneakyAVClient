@@ -210,6 +210,19 @@ final class AudioScreen extends Screen {
         });
         wide(rows, sound);
 
+        Button icons = button("Voice chat icons", () -> {
+            Boolean hidden = voice.iconsHidden();
+            if (hidden != null) voice.iconsHidden(!hidden);
+        });
+        icons.setTooltip(Tooltip.create(Component.literal("Voice chat's icons on your screen and over players. Voice chat has a key for this too: see \"Change keys...\"")));
+        Runnable iconsGrey = greyed(icons, () -> voice == null ? NEEDS_VOICE_CHAT : voice.iconsHidden() == null ? UNSUPPORTED : null);
+        refresh.add(() -> {
+            Boolean hidden = voice == null ? null : voice.iconsHidden();
+            icons.setMessage(Component.literal("Voice chat icons" + (hidden == null ? "" : hidden ? ": hidden" : ": showing")));
+            iconsGrey.run();
+        });
+        wide(rows, icons);
+
         Button settings = page("Voice chat settings...", voice, VoiceChat.Page.SETTINGS);
         Button menu = page("Voice chat menu...", voice, VoiceChat.Page.MENU);
         settings.setWidth((rowWidth - 4) / 2);
