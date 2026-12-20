@@ -84,6 +84,12 @@ final class GameSurroundings implements VoiceEngine.Surroundings {
     }
 
     @Override
+    public int listening() {
+        Ears.Pose ears = Ears.now();
+        return ears == null ? -1 : ears.entity().getId();
+    }
+
+    @Override
     public ClipStream.Source file(String hash) {
         return new ClipStream.Source() {
             private boolean held;

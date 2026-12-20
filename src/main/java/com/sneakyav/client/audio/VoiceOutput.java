@@ -43,7 +43,7 @@ public interface VoiceOutput {
         return AudioType.NORMAL;
     }
 
-    /** How much later voice chat is heard than with the buffer it has by default (the player can change it). */
+    /** How much later voice chat is heard than with its default buffer: the player can change that, and their audio type does. */
     default long laterThanUsualNanos() {
         return 0L;
     }

@@ -16,6 +16,7 @@ import static com.sneakyav.client.audio.VoiceTesting.sample;
 import static com.sneakyav.client.audio.VoiceTesting.until;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The rules of "Voices" in the protocol, on a clock the test moves. */
@@ -894,5 +895,20 @@ class VoiceEngineTest {
             engine.step();
             return around.sent.contains("READY 1");
         });
+    }
+
+    @Test
+    void aVoiceOnTheListenersOwnHeadHasNoDirection() throws Exception {
+        VoiceOps.Play p = voice(1, 0, 0);
+        VoiceOps.Place on = new VoiceOps.Place(VoiceOps.Place.Kind.ENTITY, 0, 0, 0, 12, 48f);
+        prepared(new VoiceOps.Play(1, p.hash(), p.anchorNanos(), 0, p.length(), 0, p.rate(), 1f, "music", 1f, on));
+        engine.entityAt(12, new double[] {3, 0, 0});
+        send(new VoiceOps.Start(1, around.server() + 100 * MS, 0));
+        pass(200);
+        Fake.Out out = speaker.voices.getFirst();
+        assertEquals(3, out.at[0]);
+        around.listening = 12; // as when a spectator goes into them
+        pass(50);
+        assertNull(out.at);
     }
 }

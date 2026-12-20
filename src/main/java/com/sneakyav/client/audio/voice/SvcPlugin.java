@@ -23,6 +23,8 @@ public final class SvcPlugin implements VoicechatPlugin {
 
     /** Voice chat's output buffer unless the player changes it, in 20 ms packets. */
     private static final int USUAL_BUFFER = 5;
+    /** The most it buffers with {@link AudioType#REDUCED}. */
+    private static final int REDUCED_BUFFER = 3;
 
     /** Voice chat's own connection, from its connection events: while it's down, frames played are dropped. */
     private static volatile boolean connected;
@@ -92,7 +94,9 @@ public final class SvcPlugin implements VoicechatPlugin {
 
             @Override
             public long laterThanUsualNanos() {
-                return (api.getClientConfig().getInt("output_buffer_size", USUAL_BUFFER) - USUAL_BUFFER) * 20_000_000L;
+                int buffer = api.getClientConfig().getInt("output_buffer_size", USUAL_BUFFER);
+                if (audioType() == AudioType.REDUCED) buffer = Math.min(buffer, REDUCED_BUFFER);
+                return (buffer - USUAL_BUFFER) * 20_000_000L;
             }
         });
     }

@@ -95,6 +95,7 @@ final class VoiceTesting {
         boolean synced = true;
         float volume = 1f;
         int ping = 50;
+        int listening = -1;
         final List<String> sent = new ArrayList<>();
         /** The voices each ENGINE named. */
         final List<List<Integer>> lists = new ArrayList<>();
@@ -145,6 +146,11 @@ final class VoiceTesting {
         @Override
         public int ping() {
             return ping;
+        }
+
+        @Override
+        public int listening() {
+            return listening;
         }
 
         @Override

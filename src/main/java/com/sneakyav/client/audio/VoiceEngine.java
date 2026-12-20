@@ -83,6 +83,11 @@ final class VoiceEngine {
         /** The listener's position, forward and up, or null if there is none. */
         float[] listener();
 
+        /** The network id of whoever's head that is: a sound on them has no direction. -1 if there is none. */
+        default int listening() {
+            return -1;
+        }
+
         ClipStream.Source file(String hash);
 
         /** Whether anyone wants to know of sound on this slider: nothing is worked out for the meters otherwise. */
@@ -732,7 +737,7 @@ final class VoiceEngine {
     /** How much distance leaves of it, as the speaker does it: in a straight line to nothing at its range. */
     private float nearness(Voice voice) {
         VoiceOps.Place place = voice.place;
-        if (place.kind() == VoiceOps.Place.Kind.FLAT || ears == null || !(place.range() > 0)) return 1f;
+        if (place.kind() == VoiceOps.Place.Kind.FLAT || onListener(place) || ears == null || !(place.range() > 0)) return 1f;
         double x = place.x(), y = place.y(), z = place.z();
         if (place.kind() == VoiceOps.Place.Kind.ENTITY) {
             Moving m = entities.get(place.entity());
@@ -745,9 +750,18 @@ final class VoiceEngine {
         return (float) Math.max(0, 1 - distance / place.range());
     }
 
+    /** As voice chat does: on the listener's own head it's heard flat, not from where the head was a moment ago. */
+    private boolean onListener(VoiceOps.Place place) {
+        return place.kind() == VoiceOps.Place.Kind.ENTITY && place.entity() == around.listening();
+    }
+
     /** Puts a voice where it's heard from. False if that isn't known: an entity that was never here. */
     private boolean place(Voice voice) {
         VoiceOps.Place place = voice.place;
+        if (onListener(place)) {
+            voice.out.flat();
+            return true;
+        }
         switch (place.kind()) {
             case FLAT -> voice.out.flat();
             case POINT -> voice.out.at(place.x(), place.y(), place.z(), place.range());
