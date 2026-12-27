@@ -1,6 +1,7 @@
 # How SneakyAVClient works
 
-Details for developers. For installing and using the mod, see the [README](../README.md).
+Details for developers. For installing and using the mod, see the [README](../README.md). This is about the audio side;
+the video module (26.4 only, not released yet) is in [VIDEO.md](VIDEO.md).
 
 Optional Fabric client mod (Minecraft 26.2, 26.3 and 26.4: one jar) for the SneakySendSound server plugin, with an
 in-game audio menu. It replaces SneakyVoiceMixer: remove that mod (Fabric refuses to start with both). It talks to the plugin on the
@@ -155,16 +156,20 @@ Java 25:
 ./gradlew build
 ```
 
-The jar is `build/libs/sneakyavclient-<version>.jar`. It is built against 26.2 and runs on 26.2 to 26.4
-(`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't obfuscated, so the same classes work on each; compiling
-against a newer version gives byte-identical classes. What does differ between these versions is handled at run time:
-the drawing methods (`Canvas`), key and mouse button codes (looked up by name, never the constants) and the folder
-dialog. Its two mixins (`mixin/`) are for hearing from the player's head. Check a new version the same way before
-widening the range, for example:
+The jar is `build/libs/sneakyavclient-<version>.jar`. It is built against 26.4 (Loom 1.19.7 and Gradle 9.8, set in
+`build.gradle` and the wrapper) and runs on 26.2 to 26.4 (`fabric.mod.json`: `>=26.2 <26.5-`). Minecraft 26.x isn't
+obfuscated, so the same audio classes work on each; compiling them against each version gives byte-identical classes.
+What does differ between these versions is handled at run time: the drawing methods (`Canvas`), key and mouse button
+codes (looked up by name, never the constants) and the folder dialog. The audio side's two mixins (`audio/mixin/`) are
+for hearing from the player's head. The video module is off below 26.4 ([VIDEO.md](VIDEO.md#where-it-runs)).
+
+A build against 26.4 alone doesn't notice audio code using something the older versions lack. Check that by compiling
+against them; for another version than 26.4 the build leaves the video sources out and makes no jar:
 
 ```
-./gradlew build -Pminecraft_version=26.4 -Pfabric_api_version=0.169.2+26.4
+./gradlew compileJava -Pminecraft_version=26.2 -Pfabric_api_version=0.156.0+26.2
+./gradlew compileJava -Pminecraft_version=26.3 -Pfabric_api_version=0.169.4+26.3
 ```
 
-Building for 26.4 needs Loom 1.19.7 and Gradle 9.8 (set in `build.gradle` and the wrapper). If a version ever needs
-different code, build one jar per version from branches with their own `minecraft_version` and range.
+Check a new version the same way before widening the range. If the audio side ever needs different code, build one jar
+per version from branches with their own `minecraft_version` and range.
