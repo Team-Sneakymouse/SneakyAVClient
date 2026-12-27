@@ -7,7 +7,8 @@ both repos.
 ## The microphone, and who can hear it
 
 - It is **off on every server until the player turns it on there** (audio menu, or the mute key). Which servers those are
-  is kept in `config/sneakyavclient-voice.properties`. The player is told in chat when a server has voice chat.
+  is kept in `config/sneakyavclient-voice.properties`, by the address connected to: a server that sends the player on to
+  another one doesn't pass the permission along. The player is told in chat when a server has voice chat.
 - It is open only while it can be heard: connected, turned on and not muted. The voice settings open it too, for the level
   meter, but nothing of that is sent.
 - An icon at the bottom left shows it: struck out = off, grey = on, green = being sent.

@@ -3,6 +3,6 @@
 	"package": "com.sneakyav.client.mixin",
 	"plugin": "com.sneakyav.client.VideoMixinPlugin",
 	"compatibilityLevel": "JAVA_25",
-	"client": ["MapRendererMixin"],
+	"client": ["ConnectScreenMixin", "MapRendererMixin"],
 	"injectors": { "defaultRequire": 1 }
 }

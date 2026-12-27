@@ -73,6 +73,7 @@ public final class SneakyAVClient implements ClientModInitializer {
         });
         ClientPlayNetworking.registerGlobalReceiver(Payloads.Voice.TYPE, (payload, ctx) -> receiveVoice(payload));
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            server(); // on every join, so an address never waits for a later connection
             RESETS.newSession(); // a RESET put off from before this play phase doesn't apply to it
             dimension = client.level == null ? null : client.level.dimension();
             if (ClientPlayNetworking.canSend(Payloads.Core.TYPE)) hello();
@@ -219,7 +220,7 @@ public final class SneakyAVClient implements ClientModInitializer {
                 Minecraft mc = Minecraft.getInstance();
                 Object connection = mc.getConnection();
                 // from voice threads as well: on the client thread, and only while that server is the one we're on
-                VoiceClient.get().offered(offer, serverName(), connectedHost(), VideoModule.ALLOWED_HOSTS, message -> mc.execute(() -> {
+                VoiceClient.get().offered(offer, server(), connectedHost(), VideoModule.ALLOWED_HOSTS, message -> mc.execute(() -> {
                     if (mc.getConnection() == connection) send(new Payloads.Voice(message.encode()));
                 }));
                 VoiceKeys.welcome();
@@ -240,10 +241,9 @@ public final class SneakyAVClient implements ClientModInitializer {
         return true;
     }
 
-    /** What the player typed to get here. */
-    private static String serverName() {
-        var server = Minecraft.getInstance().getCurrentServer();
-        return server == null ? "" : server.ip.toLowerCase(java.util.Locale.ROOT);
+    private static String server() {
+        var connection = Minecraft.getInstance().getConnection();
+        return ServerIdentity.of(connection == null ? null : connection.getConnection());
     }
 
     private static String connectedHost() {

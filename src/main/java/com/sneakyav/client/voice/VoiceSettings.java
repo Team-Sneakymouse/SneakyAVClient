@@ -26,7 +26,7 @@ final class VoiceSettings {
     /** Everyone's voices, 0 to 2. */
     volatile float volume = 1;
     volatile boolean muted;
-    /** Servers, as the player typed them, where the player turned the microphone on. It stays closed on any other. */
+    /** Servers, as host:port, where the player turned the microphone on. It stays closed on any other. */
     volatile Set<String> servers = Set.of();
     volatile boolean deafened;
 

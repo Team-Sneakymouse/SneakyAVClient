@@ -78,7 +78,7 @@ public final class VoiceClient {
     }
 
     /**
-     * The server starts voice (again). {@code server} is what the player calls it, {@code address} where the game is
+     * The server starts voice (again). {@code server} is the address the game connected to, empty if unknown, {@code address} where the game is
      * connected, {@code allowed} the other hosts the player accepts. Client thread, like the next two.
      */
     public void offered(VoiceMessage.Offer offer, String server, String address, Set<String> allowed, Consumer<VoiceMessage> game)
@@ -118,7 +118,7 @@ public final class VoiceClient {
 
     /** The player's own choice only: turning it on here is what lets this server hear them. */
     public void microphoneOn(boolean on) {
-        if (on && link != null) {
+        if (on && link != null && !server.isEmpty()) {
             Set<String> servers = new HashSet<>(settings.servers);
             servers.add(server);
             settings.servers = Set.copyOf(servers);
