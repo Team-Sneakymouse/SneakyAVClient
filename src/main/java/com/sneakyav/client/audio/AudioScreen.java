@@ -180,8 +180,20 @@ final class AudioScreen extends Screen {
 
     private void audio(LinearLayout rows) {
         VoiceChat voice = VoiceChat.get();
-        // on a server with our own voice chat its settings come first; the rest is Simple Voice Chat's
-        if (VoiceClient.get().connected()) wide(rows, button("Voice chat and microphone test...", () -> minecraft.gui.setScreen(new VoiceScreen(this))));
+        if (VoiceClient.get().connected()) { // our own voice chat: its controls, and none of Simple Voice Chat's beside them
+            VoiceClient own = VoiceClient.get();
+            Button mine = button("Your microphone", () -> own.microphoneOn(!own.microphoneOn()));
+            Button all = button("All voices", () -> own.deafened(!own.deafened()));
+            refresh.add(() -> {
+                mine.setMessage(Component.literal("Your microphone: " + (own.microphoneOn() ? "on" : own.newHere() ? "off on this server" : "muted")));
+                all.setMessage(Component.literal("All voices: " + (own.deafened() ? "muted" : "on")));
+            });
+            wide(rows, mine);
+            wide(rows, all);
+            wide(rows, button("Voice settings and microphone test...", () -> minecraft.gui.setScreen(new VoiceScreen(this))));
+            general(rows);
+            return;
+        }
         wide(rows, device("Speaker", voice, VoiceChat.Page.SPEAKER));
         wide(rows, device("Microphone", voice, VoiceChat.Page.MICROPHONE));
 
@@ -232,6 +244,10 @@ final class AudioScreen extends Screen {
         settings.setWidth((rowWidth - 4) / 2);
         menu.setWidth((rowWidth - 4) / 2);
         beside(rows, settings, menu);
+        general(rows);
+    }
+
+    private void general(LinearLayout rows) {
         wide(rows, button("Change keys...", () -> minecraft.gui.setScreen(new KeyBindsScreen(this, minecraft.options))));
         Button quality = Button.builder(Component.literal(qualityLabel()), b -> {
             Config.maxVideoLines(VideoLimit.next(Config.maxVideoLines));

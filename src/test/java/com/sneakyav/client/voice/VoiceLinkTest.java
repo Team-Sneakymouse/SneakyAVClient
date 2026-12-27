@@ -12,6 +12,7 @@ import java.net.InetAddress;
 import java.nio.ByteBuffer;
 import java.security.KeyPair;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -37,7 +38,7 @@ class VoiceLinkTest {
 
     private void connect(int port) throws Exception {
         byte[] nonce = new byte[16], key = VoiceCrypto.publicBytes(server);
-        link = new VoiceLink(new VoiceMessage.Offer(42, key, nonce, "", port), "127.0.0.1", game::add, heard::add);
+        link = new VoiceLink(new VoiceMessage.Offer(42, key, nonce, "", port), "127.0.0.1", Set.of(), game::add, heard::add);
         VoiceMessage.Answer a = (VoiceMessage.Answer) game.poll(1, TimeUnit.SECONDS);
         VoiceCrypto.Keys keys = VoiceCrypto.derive(server, a.clientKey(), 42, nonce, key, a.clientKey());
         sealer = new VoiceCrypto.Sealer(keys.serverToClient(), 42);
@@ -110,6 +111,20 @@ class VoiceLinkTest {
         byte[] q = sealer.seal(VoicePacket.BUNDLE, b.array(), b.capacity());
         link.receive(q, q.length);
         assertEquals(1, heard.size(), "closed");
+    }
+
+    @Test
+    void aServerCantPointItAnywhereElse() throws Exception {
+        connect(socket.getLocalPort());
+        InetAddress own = InetAddress.getByName("127.0.0.1");
+        assertEquals(own, VoiceLink.target("", 24454, "127.0.0.1", Set.of()));
+        assertEquals(own, VoiceLink.target("127.0.0.1", 24454, "127.0.0.1", Set.of()));
+        assertEquals(own, VoiceLink.target("localhost", 24454, "127.0.0.1", Set.of()));
+        assertNull(VoiceLink.target("localhost", 24454, "192.0.2.1", Set.of()));
+        assertEquals(own, VoiceLink.target("LOCALHOST", 24454, "192.0.2.1", Set.of("localhost")));
+        for (String other : new String[]{"192.168.0.1", "::1", "2130706433", "a b"}) assertNull(VoiceLink.target(other, 24454, "192.0.2.1", Set.of()), other);
+        assertNull(VoiceLink.target("", 53, "127.0.0.1", Set.of()));
+        assertNull(VoiceLink.target("", 24454, "", Set.of()));
     }
 
     @Test

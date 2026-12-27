@@ -11,15 +11,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.security.GeneralSecurityException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
  * Our own voice chat: the microphone's thread, the connection to the server and the player. The microphone is open only
- * while it's needed: connected and not muted, or while the player looks at its settings.
+ * while it's needed: connected to a server where the player turned it on and not muted, or while the player looks at its
+ * settings. Nothing is sent to a server where they never did.
  */
 public final class VoiceClient {
     private static final Logger LOG = LoggerFactory.getLogger("SneakyAV");
@@ -32,6 +35,7 @@ public final class VoiceClient {
     private volatile VoiceLink link;
     private volatile VoiceMessage.Rules rules;
     private Consumer<VoiceMessage> game;
+    private volatile String server = "";
 
     /** Keys held now. */
     volatile boolean talkKey, whisperKey, shoutKey;
@@ -73,11 +77,16 @@ public final class VoiceClient {
         return r != null && r.has(flag);
     }
 
-    /** The server starts voice (again). {@code host} is where the game is connected. Client thread, like the next two. */
-    public void offered(VoiceMessage.Offer offer, String host, Consumer<VoiceMessage> game) throws GeneralSecurityException {
+    /**
+     * The server starts voice (again). {@code server} is what the player calls it, {@code address} where the game is
+     * connected, {@code allowed} the other hosts the player accepts. Client thread, like the next two.
+     */
+    public void offered(VoiceMessage.Offer offer, String server, String address, Set<String> allowed, Consumer<VoiceMessage> game)
+            throws GeneralSecurityException {
         disconnected();
         this.game = game;
-        link = new VoiceLink(offer, host, game, player::heard);
+        this.server = server;
+        link = new VoiceLink(offer, address, allowed, game, player::heard);
         sendState();
         LOG.info("SneakyAV voice: connecting");
     }
@@ -102,12 +111,37 @@ public final class VoiceClient {
         if (l != null) l.close();
     }
 
-    void muted(boolean muted) {
-        settings.muted = muted;
+    /** Whether the player turned the microphone on here and hasn't muted it. */
+    public boolean microphoneOn() {
+        return !settings.muted && settings.servers.contains(server);
+    }
+
+    /** The player's own choice only: turning it on here is what lets this server hear them. */
+    public void microphoneOn(boolean on) {
+        if (on && link != null) {
+            Set<String> servers = new HashSet<>(settings.servers);
+            servers.add(server);
+            settings.servers = Set.copyOf(servers);
+        }
+        settings.muted = !on;
         changed();
     }
 
-    void deafened(boolean deafened) {
+    /** Whether the player's voice is being sent now. */
+    public boolean talking() {
+        return talking;
+    }
+
+    /** Whether the player never turned the microphone on here. */
+    public boolean newHere() {
+        return !settings.servers.contains(server);
+    }
+
+    public boolean deafened() {
+        return settings.deafened;
+    }
+
+    public void deafened(boolean deafened) {
         settings.deafened = deafened;
         changed();
     }
@@ -118,11 +152,11 @@ public final class VoiceClient {
     }
 
     private void sendState() {
-        game.accept(new VoiceMessage.State((settings.muted ? VoiceMessage.MUTED : 0) | (settings.deafened ? VoiceMessage.DEAFENED : 0)));
+        game.accept(new VoiceMessage.State((microphoneOn() ? 0 : VoiceMessage.MUTED) | (settings.deafened ? VoiceMessage.DEAFENED : 0)));
     }
 
     private boolean maySend() {
-        return link != null && !settings.muted && may(VoiceMessage.MAY_TALK) && test.state() == MicTest.State.OFF;
+        return link != null && microphoneOn() && may(VoiceMessage.MAY_TALK) && test.state() == MicTest.State.OFF;
     }
 
     private void microphone() {

@@ -40,6 +40,8 @@ public final class SneakyAVClient implements ClientModInitializer {
 
     static final ClockSync CLOCK = new ClockSync();
     static VideoModule video;
+    /** Whether the last WELCOME turned voice on; without it the server's voice messages are ignored. */
+    private static boolean voiceOn;
     private static volatile boolean helloSent;
     private static volatile Thread pinger;
     /** Dimension of the level we are in (client thread); a change to another one drops every screen. */
@@ -55,6 +57,7 @@ public final class SneakyAVClient implements ClientModInitializer {
         PayloadTypeRegistry.serverboundPlay().register(Payloads.Voice.TYPE, Payloads.Voice.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Voice.TYPE, Payloads.Voice.CODEC);
         VoiceKeys.register();
+        VoiceIcon.register();
 
         video = new VideoModule(CLOCK, m -> send(new Payloads.Video(m.encode())), SneakyAVClient::sendCore, SneakyAVClient::connectedHost);
         video.init(FabricLoader.getInstance().getGameDir().resolve("sneakyav").resolve("natives"));
@@ -133,6 +136,9 @@ public final class SneakyAVClient implements ClientModInitializer {
                     // only a WELCOME of our protocol, turning on the video module of our version, turns it on
                     CoreMessage.Module vm = w.protocol() == AvProtocol.VERSION ? w.module(VideoMessage.MODULE) : null;
                     video.setEnabled(vm != null && vm.version() == VideoMessage.VERSION);
+                    CoreMessage.Module voice = w.protocol() == AvProtocol.VERSION ? w.module(VoiceMessage.MODULE) : null;
+                    voiceOn = voice != null && voice.version() == VoiceMessage.VERSION;
+                    if (!voiceOn) VoiceClient.get().disconnected();
                     Warn.info(LOG, "welcome", "SneakyAV: server {} (protocol {}) turned on {}", Warn.text(w.serverVersion()),
                             w.protocol(), Warn.text(w.modules().stream().map(m -> m.id() + " " + m.version()).toList()));
                     if (w.protocol() == AvProtocol.VERSION) startClock();
@@ -201,19 +207,22 @@ public final class SneakyAVClient implements ClientModInitializer {
         if (t != null) t.interrupt();
         CLOCK.reset();
         video.setEnabled(false);
+        voiceOn = false;
         VoiceClient.get().disconnected();
     }
 
     private static void receiveVoice(Payloads.Voice payload) {
+        if (!voiceOn) return;
         try {
             VoiceMessage m = VoiceMessage.decode(payload.data());
             if (m instanceof VoiceMessage.Offer offer) {
                 Minecraft mc = Minecraft.getInstance();
                 Object connection = mc.getConnection();
                 // from voice threads as well: on the client thread, and only while that server is the one we're on
-                VoiceClient.get().offered(offer, connectedHost(), message -> mc.execute(() -> {
+                VoiceClient.get().offered(offer, serverName(), connectedHost(), VideoModule.ALLOWED_HOSTS, message -> mc.execute(() -> {
                     if (mc.getConnection() == connection) send(new Payloads.Voice(message.encode()));
                 }));
+                VoiceKeys.welcome();
             } else if (m != null) VoiceClient.get().received(m);
         } catch (Exception e) {
             LOG.debug("SneakyAV: dropped a voice message: {}", e.toString());
@@ -229,6 +238,12 @@ public final class SneakyAVClient implements ClientModInitializer {
         if (Minecraft.getInstance().getConnection() == null || !ClientPlayNetworking.canSend(payload.type())) return false;
         ClientPlayNetworking.send(payload);
         return true;
+    }
+
+    /** What the player typed to get here. */
+    private static String serverName() {
+        var server = Minecraft.getInstance().getCurrentServer();
+        return server == null ? "" : server.ip.toLowerCase(java.util.Locale.ROOT);
     }
 
     private static String connectedHost() {

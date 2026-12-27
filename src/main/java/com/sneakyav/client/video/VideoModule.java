@@ -53,7 +53,7 @@ public final class VideoModule {
     /** Clamped here, once: everything else (GPU objects, memory, the ring) takes it as it is. */
     static final int PLANE_SETS = Math.max(1, Math.min(4, Integer.getInteger("sneakyav.planeSets", 3)));
     static final boolean BATCH_UPLOADS = Boolean.parseBoolean(System.getProperty("sneakyav.batchUploads", "true"));
-    static final Set<String> ALLOWED_HOSTS = Arrays.stream(System.getProperty("sneakyav.allowedHosts", "").split(","))
+    public static final Set<String> ALLOWED_HOSTS = Arrays.stream(System.getProperty("sneakyav.allowedHosts", "").split(","))
             .map(s -> s.trim().toLowerCase(Locale.ROOT)).filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
     private static final long STATUS_EVERY_NANOS = 5_000_000_000L;
     /** Without a clock sample by then, play on the local clock rather than never (a server that never answers PING). */

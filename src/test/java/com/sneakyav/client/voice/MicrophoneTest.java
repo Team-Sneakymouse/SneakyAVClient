@@ -120,11 +120,13 @@ class MicrophoneTest {
         a.microphone = "Mic \u00fc = 1";
         a.pushToTalk = true;
         a.micVolume = 6;
+        a.servers = java.util.Set.of("play.example.net", "127.0.0.1:25565");
         a.save();
         VoiceSettings b = new VoiceSettings(dir.resolve("config/v.properties"));
         b.load();
         assertEquals(a.microphone, b.microphone);
         assertTrue(b.pushToTalk);
+        assertEquals(a.servers, b.servers);
         assertEquals(6, b.micVolume);
         java.nio.file.Files.writeString(dir.resolve("config/v.properties"), "microphone-volume-db=900\nthreshold-db=x\nvoices-volume=NaN\n");
         VoiceSettings c = new VoiceSettings(dir.resolve("config/v.properties"));

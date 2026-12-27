@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Properties;
+import java.util.Set;
 
 /** The player's voice settings, in config/sneakyavclient-voice.properties. Read by every thread, changed by the client's. */
 final class VoiceSettings {
@@ -25,6 +26,8 @@ final class VoiceSettings {
     /** Everyone's voices, 0 to 2. */
     volatile float volume = 1;
     volatile boolean muted;
+    /** Servers, as the player typed them, where the player turned the microphone on. It stays closed on any other. */
+    volatile Set<String> servers = Set.of();
     volatile boolean deafened;
 
     private final Path file;
@@ -48,6 +51,7 @@ final class VoiceSettings {
         micVolume = number(p, "microphone-volume-db", micVolume, QUIETEST_MIC, LOUDEST_MIC);
         volume = number(p, "voices-volume", volume, 0, 2);
         muted = Boolean.parseBoolean(p.getProperty("muted"));
+        servers = Set.of(p.getProperty("microphone-servers", "").lines().filter(s -> !s.isBlank()).distinct().toArray(String[]::new));
         deafened = Boolean.parseBoolean(p.getProperty("deafened"));
     }
 
@@ -68,6 +72,7 @@ final class VoiceSettings {
         p.setProperty("microphone-volume-db", Float.toString(micVolume));
         p.setProperty("voices-volume", Float.toString(volume));
         p.setProperty("muted", Boolean.toString(muted));
+        p.setProperty("microphone-servers", String.join("\n", servers));
         p.setProperty("deafened", Boolean.toString(deafened));
         try {
             Files.createDirectories(file.getParent());

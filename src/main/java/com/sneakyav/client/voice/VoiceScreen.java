@@ -37,7 +37,7 @@ public final class VoiceScreen extends Screen {
 
         line(x, y, w, () -> "Voice chat: " + voice.connection());
         y += 14;
-        button(x, y, half, () -> "Your microphone: " + (s.muted ? "muted" : "on"), null, () -> voice.muted(!s.muted));
+        button(x, y, half, () -> "Your microphone: " + (voice.microphoneOn() ? "on" : voice.newHere() ? "off here" : "muted"), null, () -> voice.microphoneOn(!voice.microphoneOn()));
         button(x + half + 4, y, half, () -> "Voices: " + (s.deafened ? "muted" : "on"), null, () -> voice.deafened(!s.deafened));
         y += 24;
         button(x, y, w, () -> "Microphone: " + (s.microphone.isEmpty() ? "System default" : s.microphone.replaceFirst("^OpenAL Soft on (?=.)", "")),

@@ -4,14 +4,21 @@ import com.sneakyav.protocol.VoiceCrypto;
 import com.sneakyav.protocol.VoiceMessage;
 import com.sneakyav.protocol.VoicePacket;
 
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.security.GeneralSecurityException;
 import java.security.KeyPair;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -36,12 +43,30 @@ final class VoiceLink implements AutoCloseable {
     private volatile long token;
 
     /**
-     * Answers {@code offer} and starts. {@code host} is where the game is connected, used if the offer names no other;
-     * {@code game} sends through the game connection; {@code heard} gets what arrives, on this link's thread or whoever
-     * calls {@link #receive}.
+     * Where voice may be sent, so a server can't point players' games at other machines: the address the game is connected
+     * to ({@code connected}, numeric), by itself, by a name that resolves to it or by saying nothing; or a host the player
+     * allowed ({@code -Dsneakyav.allowedHosts}). Null = nowhere, and voice stays on the game connection. Looks names up.
      */
-    VoiceLink(VoiceMessage.Offer offer, String host, Consumer<VoiceMessage> game, Consumer<List<VoicePacket.Entry>> heard)
-            throws GeneralSecurityException {
+    static InetAddress target(String host, int port, String connected, Set<String> allowed) {
+        if (port < 1024 || port > 65535 || connected.isEmpty()) return null;
+        try {
+            InetAddress server = InetAddress.getByName(connected);
+            if (host.isEmpty() || host.equals(connected)) return server;
+            if (allowed.contains(host.toLowerCase(Locale.ROOT))) return InetAddress.getByName(host);
+            if (host.indexOf(':') >= 0 || !host.matches("[A-Za-z0-9.-]{1,253}") || host.matches("[0-9.]+")) return null;
+            return Arrays.asList(InetAddress.getAllByName(host)).contains(server) ? server : null;
+        } catch (UnknownHostException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Answers {@code offer} and starts. {@code connected} and {@code allowed} as in {@link #target}; {@code game} sends
+     * through the game connection; {@code heard} gets what arrives, on this link's thread or whoever calls
+     * {@link #receive}.
+     */
+    VoiceLink(VoiceMessage.Offer offer, String connected, Set<String> allowed, Consumer<VoiceMessage> game,
+            Consumer<List<VoicePacket.Entry>> heard) throws GeneralSecurityException {
         KeyPair mine = VoiceCrypto.newKeyPair();
         byte[] key = VoiceCrypto.publicBytes(mine);
         VoiceCrypto.Keys keys = VoiceCrypto.derive(mine, offer.serverKey(), offer.session(), offer.nonce(), offer.serverKey(), key);
@@ -51,8 +76,11 @@ final class VoiceLink implements AutoCloseable {
         this.game = game;
         this.heard = heard;
         game.accept(new VoiceMessage.Answer(session, key));
-        String to = offer.host().isEmpty() ? host : offer.host();
-        if (offer.port() != 0 && !to.isEmpty()) Thread.ofPlatform().daemon().name("SneakyAV voice in").start(() -> udp(to, offer.port()));
+        if (offer.port() != 0) Thread.ofPlatform().daemon().name("SneakyAV voice in").start(() -> {
+            InetAddress to = target(offer.host(), offer.port(), connected, allowed);
+            if (to != null) udp(to, offer.port());
+            else LoggerFactory.getLogger("SneakyAV").warn("SneakyAV voice: the server named an address that isn't its own; voice goes through the game connection");
+        });
     }
 
     /** Whether voice goes over UDP now. */
@@ -97,7 +125,7 @@ final class VoiceLink implements AutoCloseable {
         }
     }
 
-    private void udp(String host, int port) {
+    private void udp(InetAddress host, int port) {
         byte[] buffer = new byte[VoicePacket.MAX_BYTES + 1];
         while (!closed) {
             try (DatagramSocket s = new DatagramSocket()) {

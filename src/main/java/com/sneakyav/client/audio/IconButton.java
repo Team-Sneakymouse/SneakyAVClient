@@ -12,12 +12,17 @@ import net.minecraft.resources.Identifier;
  * A button with an icon at its left and the rest of its width for the text, which scrolls there when it's too long. The
  * icon is a letter of our own font, so it's drawn as text and nothing here depends on how a version draws.
  */
-final class IconButton extends Button.Plain {
+public final class IconButton extends Button.Plain {
 
     static final String SPEAKER = "s", MICROPHONE = "m";
     private static final Style FONT = Style.EMPTY.withFont(
         new FontDescription.Resource(Identifier.fromNamespaceAndPath(AudioModule.MOD_ID, "icons")));
     private static final int ICON = 12, GAP = 4, GREY = 0xA0A0A0;
+
+    /** The microphone, to draw as text. */
+    public static Component microphone() {
+        return Component.literal(MICROPHONE).withStyle(FONT);
+    }
 
     private final String icon;
     private final String title;

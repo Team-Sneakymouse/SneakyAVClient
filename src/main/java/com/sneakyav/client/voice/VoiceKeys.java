@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
@@ -22,9 +23,18 @@ public final class VoiceKeys {
             boolean pressed = false;
             while (mute.consumeClick()) pressed = true;
             if (!pressed || !voice.connected()) return;
-            voice.muted(!voice.settings.muted);
-            if (client.player != null) client.player.sendOverlayMessage(Component.literal(voice.settings.muted ? "Microphone muted" : "Microphone on"));
+            voice.microphoneOn(!voice.microphoneOn());
+            if (client.player != null) client.player.sendOverlayMessage(Component.literal(voice.microphoneOn() ? "Microphone on" : "Microphone muted"));
         });
+    }
+
+    /** Told once the server starts voice chat, on servers where the player hasn't turned the microphone on. */
+    public static void welcome() {
+        Minecraft client = Minecraft.getInstance();
+        if (client.player == null || !VoiceClient.get().newHere()) return;
+        KeyMapping menu = KeyMapping.get("key.voice_chat");
+        client.player.sendSystemMessage(Component.literal("This server has voice chat. Your microphone is off until you turn it on in the audio menu")
+                .append(menu == null || menu.isUnbound() ? Component.empty() : Component.literal(" (").append(menu.getTranslatedKeyMessage()).append(")")).append("."));
     }
 
     private static KeyMapping key(String name, KeyMapping.Category category) {
