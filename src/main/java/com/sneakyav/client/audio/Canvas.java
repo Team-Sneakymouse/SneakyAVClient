@@ -12,11 +12,11 @@ import java.util.function.Consumer;
  * its drawing methods, and one jar runs on 26.2 to 26.4, so both forms are here, neither marked as overriding. Each
  * version calls its own. Nothing else in the menu overrides one.
  */
-final class Canvas extends AbstractWidget {
+public final class Canvas extends AbstractWidget {
 
     private final Consumer<GuiGraphicsExtractor> draw;
 
-    Canvas(int x, int y, int width, int height, Consumer<GuiGraphicsExtractor> draw) {
+    public Canvas(int x, int y, int width, int height, Consumer<GuiGraphicsExtractor> draw) {
         super(x, y, width, height, Component.empty());
         this.draw = draw;
         active = false; // clicks go past it

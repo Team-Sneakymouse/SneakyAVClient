@@ -1,10 +1,18 @@
 package com.sneakyav.client.audio;
 
-/** What the engine plays through: OpenAL ({@link AlSpeaker}), or a stand-in in tests. Only the engine's thread uses it. */
-interface Speaker extends AutoCloseable {
+/** What voices play through: OpenAL ({@link AlSpeaker}), or a stand-in in tests. Only the thread that opened it uses it. */
+public interface Speaker extends AutoCloseable {
 
     /** Frames a second. */
     int RATE = AudioDecoder.RATE;
+
+    /**
+     * The device called {@code name}, or the system's default for an empty name or one that isn't there, with a context of
+     * its own on this thread. Throws {@link IllegalStateException} if that can't be had.
+     */
+    static Speaker open(String name, AudioType type) {
+        return AlSpeaker.open(name, type);
+    }
 
     /** The sound device's own clock. */
     long nanos();

@@ -1,6 +1,8 @@
 package com.sneakyav.client.audio;
 
 import com.sneakyav.client.audio.voice.VoiceChat;
+import com.sneakyav.client.voice.VoiceClient;
+import com.sneakyav.client.voice.VoiceScreen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractScrollArea;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -178,6 +180,8 @@ final class AudioScreen extends Screen {
 
     private void audio(LinearLayout rows) {
         VoiceChat voice = VoiceChat.get();
+        // on a server with our own voice chat its settings come first; the rest is Simple Voice Chat's
+        if (VoiceClient.get().connected()) wide(rows, button("Voice chat and microphone test...", () -> minecraft.gui.setScreen(new VoiceScreen(this))));
         wide(rows, device("Speaker", voice, VoiceChat.Page.SPEAKER));
         wide(rows, device("Microphone", voice, VoiceChat.Page.MICROPHONE));
 

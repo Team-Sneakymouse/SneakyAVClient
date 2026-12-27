@@ -4,9 +4,12 @@ import com.sneakyav.client.core.Warn;
 import com.sneakyav.client.core.ClockSync;
 import com.sneakyav.client.net.Payloads;
 import com.sneakyav.client.video.VideoModule;
+import com.sneakyav.client.voice.VoiceClient;
+import com.sneakyav.client.voice.VoiceKeys;
 import com.sneakyav.protocol.AvProtocol;
 import com.sneakyav.protocol.CoreMessage;
 import com.sneakyav.protocol.VideoMessage;
+import com.sneakyav.protocol.VoiceMessage;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -30,7 +33,7 @@ import java.util.List;
 /**
  * Client half of SneakyAV. One handshake for every module: when the server shows it listens on sneakyav:core, the
  * mod sends HELLO with one entry per module it can run; WELCOME says which ones the server turned on. Then the clock
- * sync starts, and each module handles its own channel. Video is the only module today; audio joins the same way.
+ * sync starts, and each module handles its own channel. Video and voice are modules.
  */
 public final class SneakyAVClient implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("SneakyAV");
@@ -49,6 +52,9 @@ public final class SneakyAVClient implements ClientModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Core.TYPE, Payloads.Core.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.Video.TYPE, Payloads.Video.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Video.TYPE, Payloads.Video.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.Voice.TYPE, Payloads.Voice.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.Voice.TYPE, Payloads.Voice.CODEC);
+        VoiceKeys.register();
 
         video = new VideoModule(CLOCK, m -> send(new Payloads.Video(m.encode())), SneakyAVClient::sendCore, SneakyAVClient::connectedHost);
         video.init(FabricLoader.getInstance().getGameDir().resolve("sneakyav").resolve("natives"));
@@ -62,6 +68,7 @@ public final class SneakyAVClient implements ClientModInitializer {
                 LOG.debug("SneakyAV: dropped a malformed video message: {}", e.toString());
             }
         });
+        ClientPlayNetworking.registerGlobalReceiver(Payloads.Voice.TYPE, (payload, ctx) -> receiveVoice(payload));
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             RESETS.newSession(); // a RESET put off from before this play phase doesn't apply to it
             dimension = client.level == null ? null : client.level.dimension();
@@ -111,6 +118,7 @@ public final class SneakyAVClient implements ClientModInitializer {
         List<CoreMessage.Module> modules = new ArrayList<>();
         CoreMessage.Module v = video.handshake();
         if (v != null) modules.add(v);
+        modules.add(new CoreMessage.Module(VoiceMessage.MODULE, VoiceMessage.VERSION, 0, List.of()));
         String version = FabricLoader.getInstance().getModContainer("sneakyavclient")
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
         helloSent = send(new Payloads.Core(new CoreMessage.Hello(AvProtocol.VERSION, version, modules).encode()));
@@ -193,6 +201,23 @@ public final class SneakyAVClient implements ClientModInitializer {
         if (t != null) t.interrupt();
         CLOCK.reset();
         video.setEnabled(false);
+        VoiceClient.get().disconnected();
+    }
+
+    private static void receiveVoice(Payloads.Voice payload) {
+        try {
+            VoiceMessage m = VoiceMessage.decode(payload.data());
+            if (m instanceof VoiceMessage.Offer offer) {
+                Minecraft mc = Minecraft.getInstance();
+                Object connection = mc.getConnection();
+                // from voice threads as well: on the client thread, and only while that server is the one we're on
+                VoiceClient.get().offered(offer, connectedHost(), message -> mc.execute(() -> {
+                    if (mc.getConnection() == connection) send(new Payloads.Voice(message.encode()));
+                }));
+            } else if (m != null) VoiceClient.get().received(m);
+        } catch (Exception e) {
+            LOG.debug("SneakyAV: dropped a voice message: {}", e.toString());
+        }
     }
 
     static void sendCore(CoreMessage m) {

@@ -33,13 +33,13 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
-// Video links against 26.4 only. Against an older version (-Pminecraft_version=...) only the audio sources compile, to
+// Video and the SneakyAV handshake link against 26.4 only. Against an older version (-Pminecraft_version=...) the rest compiles, to
 // check they use nothing that is missing there (docs/TECHNICAL.md); such a build makes no jar.
 def withVideo = project.minecraft_version.startsWith('26.4')
 if (!withVideo) {
-	sourceSets.main.java.exclude 'com/sneakyav/protocol/**', 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
+	sourceSets.main.java.exclude 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
 			'com/sneakyav/client/net/**', 'com/sneakyav/client/video/**', 'com/sneakyav/client/mixin/**'
-	sourceSets.test.java.exclude 'com/sneakyav/protocol/**', 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
+	sourceSets.test.java.exclude 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
 			'com/sneakyav/client/video/**'
 }
 

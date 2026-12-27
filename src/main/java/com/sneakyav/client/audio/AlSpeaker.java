@@ -35,8 +35,8 @@ final class AlSpeaker implements Speaker {
     /** Blocks queued ahead: 120 ms, so a slow moment doesn't break the sound. */
     static final int BUFFERS = 6;
 
-    /** One whose context couldn't be cleared from the engine's thread, the only one that touches this. No other is opened until it is. */
-    private static AlSpeaker stuck;
+    /** This thread's one whose context couldn't be cleared from it. No other is opened on it until it is. */
+    private static final ThreadLocal<AlSpeaker> STUCK = new ThreadLocal<>();
 
     private final long device;
     private final long context;
@@ -97,11 +97,11 @@ final class AlSpeaker implements Speaker {
         AL.setCurrentThread(null);
         if (current && !setContext.test(0)) {
             // it's still this thread's: kept, rather than pulled out from under it, until that works
-            if (stuck != this) AudioModule.LOGGER.warn("Couldn't let go of the voices' sound context yet");
-            stuck = this;
+            if (STUCK.get() != this) AudioModule.LOGGER.warn("Couldn't let go of the voices' sound context yet");
+            STUCK.set(this);
             return;
         }
-        if (stuck == this) stuck = null;
+        if (STUCK.get() == this) STUCK.remove();
         if (context != 0) alcDestroyContext(context);
         if (!alcCloseDevice(device)) AudioModule.LOGGER.warn("Couldn't close the voices' sound device");
         ALC.setCapabilities(null);
@@ -109,8 +109,8 @@ final class AlSpeaker implements Speaker {
 
     /** Tries again to let go of a speaker that was closed and couldn't be. False if it still can't. */
     static boolean freed() {
-        if (stuck != null) stuck.release(true);
-        return stuck == null;
+        if (STUCK.get() != null) STUCK.get().release(true);
+        return STUCK.get() == null;
     }
 
     private static void check(String what) {

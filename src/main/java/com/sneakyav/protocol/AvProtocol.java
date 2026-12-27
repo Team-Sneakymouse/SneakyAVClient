@@ -21,7 +21,8 @@ import java.util.List;
  * <ul>
  *   <li>{@value #CORE}: handshake (HELLO / WELCOME with one capability entry per module), clock sync, status.</li>
  *   <li>{@value #VIDEO}: screens, playback, media pushed through the game connection.</li>
- *   <li>later {@code sneakyav:audio}: cached-file playback, then voice. It joins the handshake as one more module.</li>
+ *   <li>{@value #VOICE}: voice chat's setup, and its packets when UDP doesn't get through.</li>
+ *   <li>later {@code sneakyav:audio}: cached-file playback. It joins the handshake as one more module.</li>
  * </ul>
  */
 public final class AvProtocol {
@@ -30,6 +31,7 @@ public final class AvProtocol {
     public static final String NAMESPACE = "sneakyav";
     public static final String CORE = NAMESPACE + ":core";
     public static final String VIDEO = NAMESPACE + ":video";
+    public static final String VOICE = NAMESPACE + ":voice";
 
     /** Version of the core channel. A module carries its own version in the handshake. */
     public static final int VERSION = 1;

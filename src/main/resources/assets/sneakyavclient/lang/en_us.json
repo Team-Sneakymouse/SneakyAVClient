@@ -1,4 +1,8 @@
 {
 	"key.voice_chat": "Voice Chat Menu",
-	"key.category.sneakyavclient.main": "SneakyAVClient"
+	"key.category.sneakyavclient.main": "SneakyAVClient",
+	"key.sneakyavclient.push_to_talk": "Push to Talk",
+	"key.sneakyavclient.whisper": "Whisper (hold)",
+	"key.sneakyavclient.shout": "Shout (hold)",
+	"key.sneakyavclient.mute": "Mute Microphone"
 }
