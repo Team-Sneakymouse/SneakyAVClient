@@ -88,6 +88,13 @@ class JitterBufferTest {
     }
 
     @Test
+    void catchingUpNeverSkipsTheEnd() {
+        for (int i = 1; i <= 6; i++) buffer.add(i, i == 2 ? new byte[0] : new byte[]{(byte) i}, 0);
+        assertEquals("FRAME 1", next(0));
+        assertEquals("SILENCE", next(20));
+    }
+
+    @Test
     void aSpeakerWhoStartsOverIsHeard() {
         add(9000, 0);
         add(9001, 0);

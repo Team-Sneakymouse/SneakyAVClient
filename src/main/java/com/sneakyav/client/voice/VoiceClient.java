@@ -36,6 +36,10 @@ public final class VoiceClient {
     private volatile VoiceMessage.Rules rules;
     private Consumer<VoiceMessage> game;
     private volatile String server = "";
+    /** Each offer costs a thread and maybe a name lookup: a few at once are normal, many are a server gone wrong. */
+    private final Pace offers = new Pace(5, 5_000_000_000L);
+    /** Nothing is sent for this long after a microphone test, while its last sound fades from the speakers. */
+    private static final long AFTER_TEST = 300_000_000L;
 
     /** Keys held now. */
     volatile boolean talkKey, whisperKey, shoutKey;
@@ -84,9 +88,11 @@ public final class VoiceClient {
     public void offered(VoiceMessage.Offer offer, String server, String address, Set<String> allowed, Consumer<VoiceMessage> game)
             throws GeneralSecurityException {
         disconnected();
+        if (!offers.allow(System.nanoTime())) return;
         this.game = game;
         this.server = server;
-        link = new VoiceLink(offer, address, allowed, game, player::heard);
+        player.session(offer.session());
+        link = new VoiceLink(offer, address, allowed, game, entries -> player.heard(offer.session(), entries));
         sendState();
         LOG.info("SneakyAV voice: connecting");
     }
@@ -108,6 +114,7 @@ public final class VoiceClient {
         link = null;
         rules = null;
         speakers.clear();
+        player.session(0);
         if (l != null) l.close();
     }
 
@@ -155,21 +162,35 @@ public final class VoiceClient {
         game.accept(new VoiceMessage.State((microphoneOn() ? 0 : VoiceMessage.MUTED) | (settings.deafened ? VoiceMessage.DEAFENED : 0)));
     }
 
-    private boolean maySend() {
-        return link != null && microphoneOn() && may(VoiceMessage.MAY_TALK) && test.state() == MicTest.State.OFF;
+    /** Whether the player may be heard over {@code to} now. The link is looked at last: {@link #offered} sets it after the server. */
+    private boolean maySend(VoiceLink to) {
+        return microphoneOn() && may(VoiceMessage.MAY_TALK) && test.state() == MicTest.State.OFF && to != null && link == to;
+    }
+
+    /** Ends the microphone test, whatever it's doing. */
+    void stopTest() {
+        test.stop();
+        player.stopPlayBack();
     }
 
     private void microphone() {
         MicInput input = null;
         String name = null;
         short[] frame = new short[VoicePacket.FRAME_SAMPLES];
+        VoiceLink[] to = {null}; // the session this talk belongs to
         MicChain chain = new MicChain(mic -> {
-            VoiceLink l = link;
-            if (l != null) l.send(mic);
+            // asked again right before: a mute, a test or another server may have come since. An end has no voice in it
+            if (to[0] != null && (mic.opus().length == 0 || maySend(to[0]))) to[0].send(mic);
         });
+        long testedAt = System.nanoTime() - AFTER_TEST;
         while (true) {
             try {
-                boolean wanted = watched || test.state() == MicTest.State.RECORDING || maySend();
+                VoiceLink now = link;
+                if (now != to[0]) {
+                    chain.silence();
+                    to[0] = now;
+                }
+                boolean wanted = watched || test.state() == MicTest.State.RECORDING || maySend(now);
                 if (input != null && (!wanted || !settings.microphone.equals(name))) {
                     input.close();
                     input = null;
@@ -189,16 +210,19 @@ public final class VoiceClient {
                         continue;
                     }
                 }
+                // a frame belongs to the test if one ran when it began, and so does what the speakers still play of it
+                if (test.state() != MicTest.State.OFF) testedAt = System.nanoTime();
                 if (!input.read(frame)) { // unplugged: the default one, or this one when it's back
                     input.close();
                     input = null;
+                    quiet(chain);
                     continue;
                 }
                 MicChain.amplify(frame, settings.micVolume);
                 level = Level.of(frame);
                 List<short[]> recorded = test.record(frame);
                 if (recorded != null) player.playBack(recorded, test::played);
-                if (maySend()) {
+                if (System.nanoTime() - testedAt > AFTER_TEST && maySend(now)) {
                     boolean special = whisperKey || shoutKey;
                     int mode = whisperKey ? VoicePacket.WHISPER : shoutKey && may(VoiceMessage.MAY_SHOUT) ? VoicePacket.SHOUT : VoicePacket.NORMAL;
                     chain.frame(frame, settings.pushToTalk ? talkKey || special : null, settings.threshold, mode);

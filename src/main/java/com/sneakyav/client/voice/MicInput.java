@@ -37,6 +37,7 @@ interface MicInput extends AutoCloseable {
     }
 
     final class Device implements MicInput {
+        private static final long STALLED = 1_000_000_000L;
         private final long device;
 
         private Device(long device) {
@@ -50,8 +51,10 @@ interface MicInput extends AutoCloseable {
 
         @Override
         public boolean read(short[] frame) throws InterruptedException {
+            long until = System.nanoTime() + STALLED;
             while (ALC10.alcGetInteger(device, ALC11.ALC_CAPTURE_SAMPLES) < frame.length) {
-                if (ALC10.alcGetInteger(device, EXTDisconnect.ALC_CONNECTED) == 0) return false;
+                // some drivers stop without saying so: opening it again is the way out, and it's never held for long
+                if (ALC10.alcGetInteger(device, EXTDisconnect.ALC_CONNECTED) == 0 || System.nanoTime() - until > 0) return false;
                 Thread.sleep(4);
             }
             ALC11.alcCaptureSamples(device, frame, frame.length);

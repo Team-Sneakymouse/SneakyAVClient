@@ -212,6 +212,9 @@ public final class SneakyAVClient implements ClientModInitializer {
         VoiceClient.get().disconnected();
     }
 
+    private static final int MOST_VOICE_WAITING = 10;
+    private static final java.util.concurrent.atomic.AtomicInteger VOICE_WAITING = new java.util.concurrent.atomic.AtomicInteger();
+
     private static void receiveVoice(Payloads.Voice payload) {
         if (!voiceOn) return;
         try {
@@ -220,9 +223,18 @@ public final class SneakyAVClient implements ClientModInitializer {
                 Minecraft mc = Minecraft.getInstance();
                 Object connection = mc.getConnection();
                 // from voice threads as well: on the client thread, and only while that server is the one we're on
-                VoiceClient.get().offered(offer, server(), connectedHost(), VideoModule.ALLOWED_HOSTS, message -> mc.execute(() -> {
-                    if (mc.getConnection() == connection) send(new Payloads.Voice(message.encode()));
-                }));
+                VoiceClient.get().offered(offer, server(), connectedHost(), VideoModule.ALLOWED_HOSTS, message -> {
+                    // voice that can't go out now is no use later: while the game hangs, only the last bit waits
+                    boolean voice = message instanceof VoiceMessage.Frame;
+                    if (voice && VOICE_WAITING.incrementAndGet() > MOST_VOICE_WAITING) {
+                        VOICE_WAITING.decrementAndGet();
+                        return;
+                    }
+                    mc.execute(() -> {
+                        if (voice) VOICE_WAITING.decrementAndGet();
+                        if (mc.getConnection() == connection) send(new Payloads.Voice(message.encode()));
+                    });
+                });
                 VoiceKeys.welcome();
             } else if (m != null) VoiceClient.get().received(m);
         } catch (Exception e) {

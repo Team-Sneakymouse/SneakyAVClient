@@ -64,7 +64,7 @@ public final class VoiceScreen extends Screen {
         y += 12;
         button(x, y, w, this::testLabel, "Records you for 5 seconds and plays it back, only to you. It is never sent or saved.", () -> {
             if (voice.test.state() == MicTest.State.OFF) voice.test.start();
-            else voice.test.stop();
+            else voice.stopTest();
         });
         y += 22;
         line(x, y, w, () -> voice.noMicrophone ? "No microphone found. Does the launcher have permission to use it?"
@@ -142,7 +142,7 @@ public final class VoiceScreen extends Screen {
     @Override
     public void removed() {
         voice.watched = false;
-        voice.test.stop();
+        voice.stopTest();
         voice.settings.save();
     }
 }

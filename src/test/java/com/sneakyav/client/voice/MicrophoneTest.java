@@ -61,6 +61,27 @@ class MicrophoneTest {
     }
 
     @Test
+    void changingToAKeyWhileTalkingEndsItAtOnce() {
+        chain.frame(tone(-20, 0), null, -45, VoicePacket.NORMAL);
+        chain.frame(tone(-20, 1), false, -45, VoicePacket.NORMAL);
+        assertEquals(0, sent.getLast().opus().length);
+        assertFalse(chain.talking());
+    }
+
+    /** The same words sound and weigh the same whatever was said before the pause. */
+    @Test
+    void aTalkHasNothingOfTheOneBefore() {
+        for (int i = 0; i < 20; i++) chain.frame(tone(-20, i), true, 0, VoicePacket.NORMAL);
+        List<VoicePacket.Mic> first = List.copyOf(sent);
+        chain.silence();
+        for (int i = 0; i < 20; i++) chain.frame(tone(-6, i * 3), true, 0, VoicePacket.NORMAL);
+        chain.silence();
+        sent.clear();
+        for (int i = 0; i < 20; i++) chain.frame(tone(-20, i), true, 0, VoicePacket.NORMAL);
+        for (int i = 0; i < 20; i++) assertArrayEquals(first.get(i).opus(), sent.get(i).opus());
+    }
+
+    @Test
     void whatIsSentSoundsTheSameAndFits() throws Exception {
         for (int i = 0; i < 50; i++) chain.frame(tone(-20, i), true, 0, VoicePacket.NORMAL);
         OpusDecoder decoder = new OpusDecoder(48_000, 1);

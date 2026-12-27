@@ -58,7 +58,7 @@ final class MicChain {
      */
     void frame(short[] frame, Boolean key, float threshold, int mode) {
         if (key == null ? Level.of(frame) >= threshold : key) hang = key == null ? HANG_FRAMES : 0;
-        else if (hang-- <= 0) {
+        else if (key != null || hang-- <= 0) {
             silence();
             before = frame.clone();
             return;
@@ -66,6 +66,7 @@ final class MicChain {
         this.mode = mode;
         if (!talking) {
             talking = true;
+            encoder.resetState(); // nothing of an earlier talk is left in this one, which others may hear
             // the start of the first word came before it was loud enough
             if (key == null && before != null) send(before);
         }

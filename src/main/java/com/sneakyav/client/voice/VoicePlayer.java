@@ -8,10 +8,11 @@ import org.concentus.OpusException;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ArrayBlockingQueue;
 
 /** Plays everyone's voices, each from where they stand, on a thread and sound context of its own. */
 final class VoicePlayer implements AutoCloseable {
@@ -37,9 +38,21 @@ final class VoicePlayer implements AutoCloseable {
     private static final long IDLE_NANOS = 3_000_000_000L, RETRY_NANOS = 2_000_000_000L;
 
     private final Surroundings game;
-    private final ConcurrentLinkedQueue<VoicePacket.Entry> arrived = new ConcurrentLinkedQueue<>();
+    /** More than a second of a crowd; what a server sends beyond that is dropped. */
+    static final int MOST_ARRIVED = 2048, MOST_SPEAKERS = 64;
+    private static final long UNUSED_NANOS = 60_000_000_000L, NO_VOICE_NANOS = 1_000_000_000L;
+
+    private record Arrived(int session, VoicePacket.Entry entry) { }
+
+    private final ArrayBlockingQueue<Arrived> arrived = new ArrayBlockingQueue<>(MOST_ARRIVED);
+    /** The voice session played now; what comes from an earlier one isn't. */
+    private volatile int session;
+    private int playing;
     private final Map<Integer, Stream> streams = new HashMap<>();
+    /** The recording to play, and the one that is being played. */
     private volatile Own own;
+    private Own playingOwn;
+    private long usedAt;
     private volatile boolean closed;
     private Speaker speaker;
     private String device;
@@ -50,6 +63,7 @@ final class VoicePlayer implements AutoCloseable {
     private static final class Own {
         final ArrayDeque<short[]> left;
         final Runnable done;
+        final long since = System.nanoTime();
         Out out;
 
         Own(List<short[]> frames, Runnable done) {
@@ -93,11 +107,13 @@ final class VoicePlayer implements AutoCloseable {
         final JitterBuffer jitter = new JitterBuffer();
         final OpusDecoder decoder;
         final short[] pcm = new short[VoicePacket.FRAME_SAMPLES];
-        Out out;
+        final Out out;
         long usedAt;
+        private boolean fresh = true;
 
-        Stream(int id) {
+        Stream(int id, Speaker.Voice voice) {
             this.id = id;
+            out = new Out(voice);
             try {
                 decoder = new OpusDecoder(VoicePacket.SAMPLE_RATE, 1);
             } catch (OpusException e) {
@@ -108,7 +124,6 @@ final class VoicePlayer implements AutoCloseable {
         void add(VoicePacket.Entry e, long now) {
             usedAt = now;
             jitter.add(e.seq(), e.opus(), now);
-            if (out == null) return;
             if (e.flat()) out.voice.flat();
             else out.voice.at(e.x(), e.y(), e.z(), e.range());
         }
@@ -117,20 +132,27 @@ final class VoicePlayer implements AutoCloseable {
             out.voice.gain(game.volume(id));
             while (out.wants()) {
                 JitterBuffer.Next next = jitter.next(now);
-                if (next.kind() == JitterBuffer.Kind.SILENCE) return;
+                if (next.kind() == JitterBuffer.Kind.SILENCE) { // the next talk starts from nothing, as it does where it comes from
+                    if (!fresh) decoder.resetState();
+                    fresh = true;
+                    return;
+                }
+                fresh = false;
                 usedAt = now;
                 out.queue(decode(next), speaker);
             }
         }
 
         private short[] decode(JitterBuffer.Next next) {
+            int n = 0;
             try {
                 byte[] opus = next.opus();
-                if (opus == null) decoder.decode(null, 0, 0, pcm, 0, pcm.length, false);
-                else decoder.decode(opus, 0, opus.length, pcm, 0, pcm.length, next.kind() == JitterBuffer.Kind.RECOVER);
-            } catch (OpusException | RuntimeException e) { // a frame that isn't Opus, whoever made it: silence
-                java.util.Arrays.fill(pcm, (short) 0);
+                n = opus == null ? decoder.decode(null, 0, 0, pcm, 0, pcm.length, false)
+                        : decoder.decode(opus, 0, opus.length, pcm, 0, pcm.length, next.kind() == JitterBuffer.Kind.RECOVER);
+            } catch (OpusException | RuntimeException e) {
+                // a frame that isn't Opus, whoever made it: silence
             }
+            if (n < pcm.length) Arrays.fill(pcm, Math.max(0, n), pcm.length, (short) 0);
             return pcm;
         }
     }
@@ -140,14 +162,24 @@ final class VoicePlayer implements AutoCloseable {
         Thread.ofPlatform().daemon().name("SneakyAV voice out").start(this::run);
     }
 
+    /** From here on only voices of {@code session} are played, and the ones playing stop. 0 = none. Any thread. */
+    void session(int session) {
+        this.session = session;
+    }
+
     /** Voices from the server. Any thread. */
-    void heard(List<VoicePacket.Entry> entries) {
-        arrived.addAll(entries);
+    void heard(int session, List<VoicePacket.Entry> entries) {
+        for (VoicePacket.Entry e : entries) if (!arrived.offer(new Arrived(session, e))) return;
     }
 
     /** Plays {@code frames} to the player alone, then runs {@code done}. Any thread. */
     void playBack(List<short[]> frames, Runnable done) {
         own = new Own(frames, done);
+    }
+
+    /** Stops that. Any thread. */
+    void stopPlayBack() {
+        own = null;
     }
 
     @Override
@@ -175,17 +207,23 @@ final class VoicePlayer implements AutoCloseable {
     }
 
     private void round(long now) {
+        int session = this.session;
+        if (session != playing) {
+            playing = session;
+            streams.values().forEach(s -> s.out.voice.close());
+            streams.clear();
+        }
         boolean ready = ready(now);
-        for (VoicePacket.Entry e; (e = arrived.poll()) != null; ) {
-            if (!ready) continue;
+        Arrived a;
+        for (int i = 0; i < MOST_ARRIVED && (a = arrived.poll()) != null; i++) {
+            if (!ready || a.session() != session) continue;
+            VoicePacket.Entry e = a.entry();
             Stream s = streams.get(e.speaker());
             if (s == null) {
-                if (e.opus().length == 0) continue;
-                streams.put(e.speaker(), s = new Stream(e.speaker()));
-            }
-            if (s.out == null) {
+                if (e.opus().length == 0 || streams.size() >= MOST_SPEAKERS) continue;
                 Speaker.Voice v = speaker.open();
-                if (v != null) s.out = new Out(v);
+                if (v == null) continue; // the device has no more voices
+                streams.put(e.speaker(), s = new Stream(e.speaker(), v));
             }
             s.add(e, now);
         }
@@ -193,7 +231,6 @@ final class VoicePlayer implements AutoCloseable {
         float[] ears = game.ears();
         if (ears != null) speaker.listener(ears);
         streams.values().removeIf(s -> {
-            if (s.out == null) return true;
             s.fill(now);
             if (now - s.usedAt < IDLE_NANOS) return false;
             s.out.voice.close();
@@ -204,24 +241,39 @@ final class VoicePlayer implements AutoCloseable {
 
     private void own(long now) {
         Own o = own;
+        if (o != playingOwn) { // stopped, or another one
+            if (playingOwn != null && playingOwn.out != null) playingOwn.out.voice.close();
+            playingOwn = o;
+        }
         if (o == null) return;
         if (o.out == null) {
             Speaker.Voice v = speaker.open();
-            if (v == null) return;
+            if (v == null) {
+                if (now - o.since > NO_VOICE_NANOS) finish(o);
+                return;
+            }
             o.out = new Out(v);
         }
         while (!o.left.isEmpty() && o.out.wants()) o.out.queue(o.left.poll(), speaker);
         if (!o.left.isEmpty() || !o.out.dry()) return;
         o.out.voice.close();
+        finish(o);
+    }
+
+    private void finish(Own o) {
+        playingOwn = null;
         if (own == o) own = null;
         o.done.run();
     }
 
     /** A speaker on the device the player chose, there only while there is something to play. */
     private boolean ready(long now) {
-        if (speaker != null && speaker.connected() && device.equals(game.device()) && type == game.audioType()) return true;
+        boolean needed = !arrived.isEmpty() || own != null || !streams.isEmpty();
+        if (needed) usedAt = now;
+        if (speaker != null && speaker.connected() && device.equals(game.device()) && type == game.audioType()
+                && now - usedAt < UNUSED_NANOS) return true;
         if (speaker != null) closeSpeaker();
-        if (arrived.isEmpty() && own == null) return false;
+        if (!needed) return false;
         if (now - retryAt < 0) return false;
         device = game.device();
         type = game.audioType();
@@ -232,8 +284,8 @@ final class VoicePlayer implements AutoCloseable {
     private void closeSpeaker() {
         streams.clear();
         Own o = own;
-        own = null;
-        if (o != null) o.done.run();
+        if (o != null) finish(o);
+        playingOwn = null;
         Speaker s = speaker;
         speaker = null;
         if (s != null) s.close();

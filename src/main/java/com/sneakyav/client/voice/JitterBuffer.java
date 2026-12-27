@@ -26,7 +26,7 @@ final class JitterBuffer {
     /** Frames concealed in a row before it's silence: 100 ms. */
     static final int MOST_CONCEALED = 5;
     /** A number this far back isn't late: the speaker started over. */
-    private static final int STARTED_OVER = 500;
+    private static final int STARTED_OVER = 100;
 
     private final TreeMap<Integer, byte[]> waiting = new TreeMap<>();
     private int target = LEAST;
@@ -65,11 +65,9 @@ final class JitterBuffer {
                 target--;
                 troubleAt = now;
             }
-            // more waits than is needed: skip one frame, so the delay doesn't stay
-            if (waiting.size() > target + 2) {
-                waiting.remove(next);
-                next++;
-            }
+            // more waits than is needed: skip one frame (but not the end), so the delay doesn't stay
+            byte[] skip = waiting.size() > target + 2 ? waiting.get(next) : null;
+            if (skip != null && skip.length > 0) waiting.remove(next++);
             return new Next(Kind.FRAME, opus);
         }
         if (++concealed > MOST_CONCEALED) {

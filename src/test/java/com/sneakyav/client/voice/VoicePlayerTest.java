@@ -1,0 +1,160 @@
+package com.sneakyav.client.voice;
+
+import com.sneakyav.client.audio.AudioType;
+import com.sneakyav.client.audio.Speaker;
+import com.sneakyav.protocol.VoicePacket;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Playback on a device that plays a block every 20 ms, like a real one. */
+class VoicePlayerTest {
+    private final List<Sound> voices = new CopyOnWriteArrayList<>();
+    private volatile int free = 1000;
+
+    private final class Sound implements Speaker.Voice {
+        volatile boolean closed, flat;
+        volatile int queued, blocks;
+        private long startedAt = -1;
+        private int startedBlocks;
+
+        /** Blocks played and not taken off yet stay in the queue, as with OpenAL. */
+        private int played() {
+            return startedAt < 0 ? 0 : (int) Math.min(queued, (System.nanoTime() - startedAt) / 20_000_000 - startedBlocks);
+        }
+
+        public void flat() { flat = true; }
+        public void at(double x, double y, double z, float range) { }
+
+        public synchronized int room() {
+            int p = played();
+            queued -= p;
+            startedBlocks += p;
+            return 6 - queued;
+        }
+
+        public synchronized void queue(float[] block) {
+            assertTrue(queued < 6, "queued with no room");
+            queued++;
+            blocks++;
+        }
+
+        public synchronized void start(long frame) {
+            startedAt = System.nanoTime();
+            startedBlocks = 0;
+        }
+
+        public void gain(float gain) { }
+        public boolean started() { return startedAt >= 0; }
+        public synchronized boolean dry() { return startedAt >= 0 && played() >= queued; }
+
+        public void close() {
+            assertFalse(closed, "closed twice");
+            closed = true;
+            free++;
+        }
+    }
+
+    private final VoicePlayer player = new VoicePlayer(new VoicePlayer.Surroundings() {
+        public float[] ears() { return new float[]{0, 0, 0, 0, 0, 1, 0, 1, 0}; }
+        public String device() { return ""; }
+        public AudioType audioType() { return AudioType.NORMAL; }
+        public float volume(int speaker) { return 1; }
+
+        public Speaker open(String device, AudioType type) {
+            return new Speaker() {
+                public long nanos() { return System.nanoTime(); }
+                public boolean connected() { return true; }
+                public void listener(float[] pose) { }
+                public void close() { }
+
+                public Speaker.Voice open() {
+                    if (free <= 0) return null;
+                    free--;
+                    Sound v = new Sound();
+                    voices.add(v);
+                    return v;
+                }
+            };
+        }
+    });
+
+    @AfterEach
+    void tearDown() {
+        player.close();
+    }
+
+    private static void await(BooleanSupplier what) throws InterruptedException {
+        for (int i = 0; i < 300 && !what.getAsBoolean(); i++) Thread.sleep(10);
+        assertTrue(what.getAsBoolean());
+    }
+
+    private static List<VoicePacket.Entry> talk(int speaker, int from, int frames) {
+        List<VoicePacket.Entry> out = new ArrayList<>();
+        MicChain chain = new MicChain(m -> { if (m.opus().length > 0) out.add(VoicePacket.Entry.flat(speaker, 0, from + m.seq(), m.opus())); });
+        for (int i = 0; i < frames; i++) chain.frame(new short[960], true, 0, 0);
+        return out;
+    }
+
+    @Test
+    void anotherSessionsVoicesStopAndItsLateOnesArentPlayed() throws Exception {
+        player.session(1);
+        player.heard(1, talk(7, 0, 20));
+        await(() -> !voices.isEmpty() && voices.getFirst().blocks > 0);
+        player.session(2);
+        await(() -> voices.getFirst().closed);
+        player.heard(1, talk(7, 20, 20));
+        Thread.sleep(100);
+        assertEquals(1, voices.size());
+        player.heard(2, talk(7, 0, 20));
+        await(() -> voices.size() == 2 && voices.get(1).blocks > 8);
+    }
+
+    @Test
+    void aServerCantFillTheDeviceOrTheMemory() throws Exception {
+        player.session(1);
+        List<VoicePacket.Entry> crowd = new ArrayList<>();
+        for (int i = 0; i < 1000; i++) crowd.add(VoicePacket.Entry.flat(i, 0, 0, new byte[]{1}));
+        for (int i = 0; i < 20; i++) player.heard(1, crowd);
+        Thread.sleep(300);
+        assertEquals(VoicePlayer.MOST_SPEAKERS, voices.size());
+    }
+
+    @Test
+    void theTestIsPlayedWholeAndStopsWhenTold() throws Exception {
+        AtomicBoolean done = new AtomicBoolean();
+        player.playBack(Collections.nCopies(20, new short[960]), () -> done.set(true));
+        await(done::get);
+        assertEquals(20, voices.getFirst().blocks);
+        assertTrue(voices.getFirst().closed);
+
+        player.playBack(Collections.nCopies(500, new short[960]), () -> fail("stopped, not done"));
+        await(() -> voices.size() == 2);
+        player.stopPlayBack();
+        await(() -> voices.get(1).closed);
+
+        player.playBack(Collections.nCopies(500, new short[960]), () -> { });
+        await(() -> voices.size() == 3);
+        done.set(false);
+        player.playBack(Collections.nCopies(2, new short[960]), () -> done.set(true)); // another one takes its place
+        await(done::get);
+        assertTrue(voices.get(2).closed);
+        assertEquals(1000, free);
+    }
+
+    @Test
+    void withNoVoiceFreeTheTestStillEnds() throws Exception {
+        free = 0;
+        AtomicBoolean done = new AtomicBoolean();
+        player.playBack(Collections.nCopies(2, new short[960]), () -> done.set(true));
+        await(done::get);
+    }
+}
