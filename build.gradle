@@ -33,16 +33,58 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+// Video links against 26.4 only. Against an older version (-Pminecraft_version=...) only the audio sources compile, to
+// check they use nothing that is missing there (docs/TECHNICAL.md); such a build makes no jar.
+def withVideo = project.minecraft_version.startsWith('26.4')
+if (!withVideo) {
+	sourceSets.main.java.exclude 'com/sneakyav/protocol/**', 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
+			'com/sneakyav/client/net/**', 'com/sneakyav/client/video/**', 'com/sneakyav/client/mixin/**'
+	sourceSets.test.java.exclude 'com/sneakyav/protocol/**', 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
+			'com/sneakyav/client/video/**'
+}
+
+// Native decoders: natives/<platform>/<file> go into the jar under /natives/<platform>/, listed with their SHA-256
+// in /natives/natives.properties, which Natives.java checks before loading. Only linux-x64 is in git; the others are
+// built with natives/build_dav1d.sh (see natives/README.md) and dropped into their folder before a release build.
+def nativesDir = file('natives')
+def nativesOut = layout.buildDirectory.dir('natives-res')
+tasks.register('stageNatives') {
+	inputs.dir(nativesDir)
+	outputs.dir(nativesOut)
+	doLast {
+		def out = nativesOut.get().asFile
+		project.delete(out)
+		def index = new StringBuilder('# platform.library=file sha256 (written by the build)\n')
+		nativesDir.eachDirMatch(~/(linux|windows|macos)-(x64|arm64)/) { platformDir ->
+			platformDir.eachFileMatch(~/(lib)?dav1d.*\.(so.*|dylib|dll)/) { lib ->
+				def sha = java.security.MessageDigest.getInstance('SHA-256').digest(lib.bytes).encodeHex().toString()
+				index.append("${platformDir.name}.dav1d=${lib.name} ${sha}\n")
+				project.copy { from lib; into new File(out, "natives/${platformDir.name}") }
+			}
+		}
+		new File(out, 'natives').mkdirs()
+		new File(out, 'natives/natives.properties').text = index.toString()
+	}
+}
+sourceSets.main.resources.srcDir(nativesOut)
+
 test {
 	useJUnitPlatform()
+	dependsOn 'stageNatives'
+	// the decoder test loads the bundled library through FFM
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+	if (project.hasProperty('writeVectors')) systemProperty 'sneakyav.writeVectors', project.property('writeVectors')
+	maxParallelForks = 1
 }
 
 jar {
+	enabled = withVideo
 	from("LICENSE")
 	from("licenses") { into "licenses" }
 }
 
 processResources {
+	dependsOn 'stageNatives'
 	inputs.property "version", project.version
 	filesMatching("fabric.mod.json") {
 		expand "version": project.version

@@ -42,3 +42,6 @@ replay_*.log
 # test logs
 
 logs/
+
+# dav1d build folder
+/natives/build/
