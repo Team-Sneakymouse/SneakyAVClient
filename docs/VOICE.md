@@ -12,6 +12,8 @@ both repos.
 - It is open only while it can be heard: connected, turned on and not muted. The voice settings open it too, for the level
   meter, but nothing of that is sent.
 - An icon at the bottom left shows it: struck out = off, grey = on, green = being sent.
+- Vanished staff are heard nearby only by those who can see them, and have a ghost beside that icon. If they let everyone
+  hear them (`/vanishvoice`), it becomes a flashing orange sign that says so. The server decides both.
 - Voice goes only to the address the game is connected to (or a host in `-Dsneakyav.allowedHosts`), whatever the server
   says. If that doesn't work it goes through the game connection.
 

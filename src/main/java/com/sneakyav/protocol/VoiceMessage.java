@@ -23,8 +23,11 @@ public sealed interface VoiceMessage {
 
     int OFFER = 0, ANSWER = 1, RULES = 2, SPEAKER = 3, STATE = 4, FRAME = 5;
 
-    /** RULES flags. */
-    int MAY_TALK = 1, MAY_SHOUT = 2;
+    /**
+     * RULES flags. VANISHED: only those who can see the vanished player hear them nearby, unless AUDIBLE says everyone
+     * does. The player is shown which.
+     */
+    int MAY_TALK = 1, MAY_SHOUT = 2, VANISHED = 4, AUDIBLE = 8;
     /** STATE flags. */
     int MUTED = 1, DEAFENED = 2;
 

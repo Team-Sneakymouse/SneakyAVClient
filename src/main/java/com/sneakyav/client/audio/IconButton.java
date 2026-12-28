@@ -14,7 +14,7 @@ import net.minecraft.resources.Identifier;
  */
 public final class IconButton extends Button.Plain {
 
-    static final String SPEAKER = "s", MICROPHONE = "m";
+    static final String SPEAKER = "s", MICROPHONE = "m", GHOST = "v";
     private static final Style FONT = Style.EMPTY.withFont(
         new FontDescription.Resource(Identifier.fromNamespaceAndPath(AudioModule.MOD_ID, "icons")));
     private static final int ICON = 12, GAP = 4, GREY = 0xA0A0A0;
@@ -22,6 +22,11 @@ public final class IconButton extends Button.Plain {
     /** The microphone, to draw as text. */
     public static Component microphone() {
         return Component.literal(MICROPHONE).withStyle(FONT);
+    }
+
+    /** The ghost of a vanished player, to draw as text. */
+    public static Component ghost() {
+        return Component.literal(GHOST).withStyle(FONT);
     }
 
     private final String icon;

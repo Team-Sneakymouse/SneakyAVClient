@@ -139,6 +139,16 @@ public final class VoiceClient {
         return talking;
     }
 
+    /** Whether the player is vanished staff, whom only those who can see them hear nearby, unless {@link #audible}. */
+    public boolean vanished() {
+        return may(VoiceMessage.VANISHED);
+    }
+
+    /** Whether the player is vanished and chose to be heard by everyone nearby. */
+    public boolean audible() {
+        return may(VoiceMessage.AUDIBLE);
+    }
+
     /** Whether the player never turned the microphone on here. */
     public boolean newHere() {
         return !settings.servers.contains(server);
