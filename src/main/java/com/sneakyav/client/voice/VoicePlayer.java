@@ -60,8 +60,8 @@ final class VoicePlayer implements AutoCloseable {
     private AudioType type;
     private long retryAt;
 
-    /** How loud a speaker's last frame was, before any volume, and when it was queued. */
-    private record Played(float db, long at) { }
+    /** How loud a speaker's last frame was, before any volume, how much of it reaches the player, and when it was queued. */
+    private record Played(float db, float near, long at) { }
 
     private static final long JUST_NOW = 200_000_000L;
     private final Map<Integer, Played> levels = new ConcurrentHashMap<>();
@@ -117,6 +117,8 @@ final class VoicePlayer implements AutoCloseable {
         final Out out;
         long usedAt;
         private boolean fresh = true;
+        /** The last frame of theirs, for where it came from and how far it carries. */
+        private VoicePacket.Entry from;
 
         Stream(int id, Speaker.Voice voice) {
             this.id = id;
@@ -130,6 +132,7 @@ final class VoicePlayer implements AutoCloseable {
 
         void add(VoicePacket.Entry e, long now) {
             usedAt = now;
+            from = e;
             jitter.add(e.seq(), e.opus(), now);
             if (e.flat()) out.voice.flat();
             else out.voice.at(e.x(), e.y(), e.z(), e.range());
@@ -148,10 +151,18 @@ final class VoicePlayer implements AutoCloseable {
                 fresh = false;
                 usedAt = now;
                 short[] pcm = decode(next);
-                levels.put(id, new Played(Level.peak(pcm), now));
+                levels.put(id, new Played(Level.peak(pcm), near(), now));
                 if (volume > 1) MicChain.scale(pcm, volume);
                 out.queue(pcm, speaker);
             }
+        }
+
+        /** As the device fades it: in a straight line to nothing at its range. */
+        private float near() {
+            float[] ears = game.ears();
+            if (from.flat() || ears == null) return 1;
+            double dx = from.x() - ears[0], dy = from.y() - ears[1], dz = from.z() - ears[2];
+            return (float) Math.clamp(1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / Math.max(from.range(), 0.01), 0, 1);
         }
 
         private short[] decode(JitterBuffer.Next next) {
@@ -182,6 +193,12 @@ final class VoicePlayer implements AutoCloseable {
     float level(int speaker) {
         Played p = levels.get(speaker);
         return p == null || System.nanoTime() - p.at() > JUST_NOW ? Level.SILENT : p.db();
+    }
+
+    /** How much of that reaches the player from where it was said, 0 to 1. Any thread. */
+    float nearness(int speaker) {
+        Played p = levels.get(speaker);
+        return p == null ? 0 : p.near();
     }
 
     /** Voices from the server. Any thread. */

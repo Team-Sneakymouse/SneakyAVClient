@@ -79,6 +79,11 @@ final class VoicePlayers implements PlayerVolumes {
     }
 
     @Override
+    public double nearness(UUID player, double byDistance) {
+        return voice.nearness(player);
+    }
+
+    @Override
     public boolean playerLevels() {
         return true;
     }

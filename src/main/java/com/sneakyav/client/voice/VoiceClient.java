@@ -88,6 +88,13 @@ public final class VoiceClient {
         return most;
     }
 
+    /** How much of {@code player}'s voice reaches the player from where they talk, 0 to 1. */
+    float nearness(UUID player) {
+        float most = 0;
+        for (var s : speakers.entrySet()) if (s.getValue().equals(player)) most = Math.max(most, this.player.nearness(s.getKey()));
+        return most;
+    }
+
     /** How far talking carries here, in blocks; 0 while unknown. */
     float range() {
         VoiceMessage.Rules r = rules;
@@ -211,6 +218,7 @@ public final class VoiceClient {
     private void microphone() {
         MicInput input = null;
         Denoiser denoiser = null;
+        boolean sendable = false;
         String name = null;
         short[] frame = new short[VoicePacket.FRAME_SAMPLES];
         VoiceLink[] to = {null}; // the session this talk belongs to
@@ -224,6 +232,7 @@ public final class VoiceClient {
                 VoiceLink now = link;
                 if (now != to[0]) {
                     chain.silence();
+                    denoiser = null; // it holds on to the last 10 ms, which were said to the other server
                     to[0] = now;
                 }
                 boolean wanted = watched || test.state() == MicTest.State.RECORDING || maySend(now);
@@ -255,8 +264,11 @@ public final class VoiceClient {
                     quiet(chain);
                     continue;
                 }
-                if (!settings.suppressNoise) denoiser = null;
-                else {
+                // so it does to what was said while muted or in a test: the first frame that is sent starts afresh
+                boolean mayBeSent = System.nanoTime() - testedAt > AFTER_TEST && maySend(now);
+                if (!settings.suppressNoise || mayBeSent && !sendable) denoiser = null;
+                sendable = mayBeSent;
+                if (settings.suppressNoise) {
                     if (denoiser == null) denoiser = new Denoiser();
                     denoiser.clean(frame);
                 }
@@ -264,7 +276,7 @@ public final class VoiceClient {
                 level = Level.of(frame);
                 List<short[]> recorded = test.record(frame);
                 if (recorded != null) player.playBack(recorded, test::played);
-                if (System.nanoTime() - testedAt > AFTER_TEST && maySend(now)) {
+                if (mayBeSent && maySend(now)) {
                     boolean special = whisperKey || shoutKey;
                     int mode = whisperKey ? VoicePacket.WHISPER : shoutKey && may(VoiceMessage.MAY_SHOUT) ? VoicePacket.SHOUT : VoicePacket.NORMAL;
                     chain.frame(frame, settings.pushToTalk ? talkKey || special : null, settings.threshold, mode);

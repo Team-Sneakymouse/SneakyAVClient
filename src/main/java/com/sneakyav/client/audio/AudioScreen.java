@@ -64,6 +64,8 @@ final class AudioScreen extends Screen {
 
     // Kept for the session
     private static Tab shown = Tab.SETTINGS;
+    /** Whose players the menu was built for, or null. */
+    private PlayerVolumes people;
     private static boolean choosingFolder;
     private static String folderProblem = "";
 
@@ -88,6 +90,7 @@ final class AudioScreen extends Screen {
     @Override
     protected void init() {
         released(); // rebuilt under a drag, say by a window resize: that drag gets no release
+        people = PlayerVolumes.current();
         Meters.watched = true;
         double scrolled = scrolling == null ? 0 : scrolling.scrollAmount();
         refresh.clear();
@@ -295,7 +298,6 @@ final class AudioScreen extends Screen {
 
     private void volumes(boolean players) {
         VoiceChat voice = VoiceChat.get();
-        PlayerVolumes people = players ? PlayerVolumes.current() : null;
         if (players ? people == null : voice == null) {
             middle(NEEDS_VOICE_CHAT);
             return;
@@ -317,7 +319,7 @@ final class AudioScreen extends Screen {
                 "List only what there is sound from"))).build();
         addRenderableWidget(heard);
         refresh.add(() -> {
-            heard.active = MixerView.canFilter(people, voice);
+            heard.active = MixerView.canFilter(players ? people : null, voice);
             heard.setMessage(Component.literal(heard.active ? heardLabel() : "Heard now: off"));
         });
         search.setHint(Component.literal("Search").withStyle(style -> style.withColor(DIM)));
@@ -326,7 +328,7 @@ final class AudioScreen extends Screen {
         search.setResponder(text -> searched = text);
         addRenderableWidget(search);
         setInitialFocus(search);
-        MixerView view = new MixerView(people, voice, width, 52, height - 40);
+        MixerView view = new MixerView(players ? people : null, voice, width, 52, height - 40);
         mixer = view;
         addRenderableWidget(new Canvas(0, 52, width, height - 76, graphics -> {
             view.filter(searched);
@@ -538,6 +540,7 @@ final class AudioScreen extends Screen {
 
     @Override
     public void tick() {
+        voiceChanged();
         refresh.forEach(Runnable::run);
         MenuLevels.poll(PlayerVolumes.current(), VoiceChat.get());
         Meters.LIVE.tick(System.nanoTime());
@@ -546,11 +549,13 @@ final class AudioScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (voiceChanged()) return true;
         return super.mouseClicked(event, doubleClick) || mixer != null && mixer.clicked(event);
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (voiceChanged()) return true;
         return mixer != null && mixer.dragged(event) || super.mouseDragged(event, dragX, dragY);
     }
 
@@ -559,7 +564,20 @@ final class AudioScreen extends Screen {
         return released() || super.mouseReleased(event);
     }
 
+    /**
+     * Our voice chat came or went while the menu is open: everything on it is built again for the one in use now, so nothing on
+     * it changes the other's volumes. What was changed in that one is kept.
+     */
+    private boolean voiceChanged() {
+        if (people == PlayerVolumes.current()) return false;
+        if (people != null && shown == Tab.PLAYERS) people.savePlayers();
+        mixer = null; // a drag ends here
+        rebuildWidgets();
+        return true;
+    }
+
     private boolean released() {
+        if (people != PlayerVolumes.current()) return false; // see voiceChanged, which follows
         return mixer != null && mixer.released();
     }
 

@@ -42,7 +42,7 @@ final class MenuLevels {
             double db = voice.playerLevel(account.id());
             if (!(db > SILENT_DB)) continue;
             boolean together = ownGroup != null && ownGroup.equals(account.group());
-            double near = together ? 1 : nearness(account.id(), voice.range());
+            double near = voice.nearness(account.id(), together ? 1 : nearness(account.id(), voice.range()));
             add(Meters.player(account.id()), db, GroupVolumes.valid(voice.playerVolume(account.id())) * overall * near, at);
         }
     }

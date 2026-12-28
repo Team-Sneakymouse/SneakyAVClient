@@ -178,10 +178,15 @@ final class MixerVolumes {
         if (get(row) <= 0) volumes().remember(key(row), from);
     }
 
+    /** Our voice chat and Simple Voice Chat each have volumes of their own, so also what unmuting goes back to. */
+    private static String playerKey(PlayerVolumes voice, Entry entry) {
+        return (voice == null || voice instanceof VoiceChat ? "player:" : "own-player:") + entry.player();
+    }
+
     private static String key(Row row) {
         return switch (row) {
             case Header header -> "group:" + header.mix();
-            case Entry entry when entry.player() != null -> "player:" + entry.player();
+            case Entry entry when entry.player() != null -> playerKey(PlayerVolumes.current(), entry);
             case Entry entry -> "slider:" + entry.sound();
         };
     }

@@ -146,6 +146,18 @@ class VoicePlayerTest {
     }
 
     @Test
+    void theMeterKnowsHowFarAShoutCarries() throws Exception {
+        player.session(1);
+        List<VoicePacket.Entry> shout = new ArrayList<>();
+        for (VoicePacket.Entry e : talk(7, 0, 20)) shout.add(new VoicePacket.Entry(7, VoicePacket.SHOUT, false, e.seq(), 28, 0, 0, 21, e.opus()));
+        player.heard(1, shout);
+        player.heard(1, talk(8, 0, 20));
+        await(() -> player.nearness(7) > 0 && player.nearness(8) > 0);
+        assertEquals(0.25, player.nearness(7), 0.001);
+        assertEquals(1, player.nearness(8), "a call");
+    }
+
+    @Test
     void aServerCantFillTheDeviceOrTheMemory() throws Exception {
         player.session(1);
         List<VoicePacket.Entry> crowd = new ArrayList<>();

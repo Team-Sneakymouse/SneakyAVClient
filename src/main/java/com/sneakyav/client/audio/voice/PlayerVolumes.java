@@ -41,6 +41,14 @@ public interface PlayerVolumes {
      */
     double playerLevel(UUID player);
 
+    /**
+     * How much of {@code player}'s voice reaches you, 0 to 1, if this voice chat knows how it was said (shouted, or on the
+     * phone); else {@code byDistance}, worked out from how far they are.
+     */
+    default double nearness(UUID player, double byDistance) {
+        return byDistance;
+    }
+
     /** Whether {@link #playerLevel} works. */
     boolean playerLevels();
 
