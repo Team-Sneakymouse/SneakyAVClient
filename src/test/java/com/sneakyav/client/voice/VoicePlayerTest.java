@@ -19,10 +19,12 @@ import static org.junit.jupiter.api.Assertions.*;
 class VoicePlayerTest {
     private final List<Sound> voices = new CopyOnWriteArrayList<>();
     private volatile int free = 1000;
+    private volatile float volume = 1;
 
     private final class Sound implements Speaker.Voice {
         volatile boolean closed, flat;
         volatile int queued, blocks;
+        volatile float gain = 1, peak;
         private long startedAt = -1;
         private int startedBlocks;
 
@@ -45,6 +47,7 @@ class VoicePlayerTest {
             assertTrue(queued < 6, "queued with no room");
             queued++;
             blocks++;
+            for (float s : block) peak = Math.max(peak, Math.abs(s));
         }
 
         public synchronized void start(long frame) {
@@ -52,7 +55,7 @@ class VoicePlayerTest {
             startedBlocks = 0;
         }
 
-        public void gain(float gain) { }
+        public void gain(float gain) { this.gain = gain; }
         public boolean started() { return startedAt >= 0; }
         public synchronized boolean dry() { return startedAt >= 0 && played() >= queued; }
 
@@ -67,7 +70,7 @@ class VoicePlayerTest {
         public float[] ears() { return new float[]{0, 0, 0, 0, 0, 1, 0, 1, 0}; }
         public String device() { return ""; }
         public AudioType audioType() { return AudioType.NORMAL; }
-        public float volume(int speaker) { return 1; }
+        public float volume(int speaker) { return volume; }
 
         public Speaker open(String device, AudioType type) {
             return new Speaker() {
@@ -116,6 +119,30 @@ class VoicePlayerTest {
         assertEquals(1, voices.size());
         player.heard(2, talk(7, 0, 20));
         await(() -> voices.size() == 2 && voices.get(1).blocks > 8);
+    }
+
+    @Test
+    void someoneTurnedUpIsLouderEvenWhereTheDeviceStopsAtFull() throws Exception {
+        List<VoicePacket.Entry> hum = new ArrayList<>();
+        MicChain chain = new MicChain(m -> hum.add(VoicePacket.Entry.flat(7, 0, m.seq(), m.opus())));
+        short[] frame = new short[960];
+        for (int i = 0; i < frame.length; i++) frame[i] = (short) (3000 * Math.sin(2 * Math.PI * 250 * i / 48_000));
+        for (int i = 0; i < 20; i++) chain.frame(frame, true, 0, 0);
+        float[] peaks = new float[3];
+        for (int i = 0; i < 3; i++) {
+            volume = new float[]{0.5f, 1, 3}[i];
+            player.session(i + 1);
+            player.heard(i + 1, hum);
+            int n = i;
+            await(() -> voices.size() > n && voices.get(n).blocks > 8);
+            assertTrue(player.level(7) > -30 && player.level(7) < -10, "before any volume: " + player.level(7));
+            await(() -> voices.size() > n && voices.get(n).blocks > 15);
+            assertEquals(Math.min(1, volume), voices.get(n).gain);
+            peaks[i] = voices.get(n).peak;
+        }
+        assertEquals(peaks[0], peaks[1], 0.01);
+        assertEquals(3, peaks[2] / peaks[1], 0.3);
+        assertEquals(Level.SILENT, player.level(8));
     }
 
     @Test

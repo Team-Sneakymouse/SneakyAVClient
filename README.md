@@ -6,7 +6,8 @@ to open it.
 - Turn each player, the music and other server sounds up or down.
 - See who and what you are hearing right now.
 - Choose your speaker and microphone, or mute them.
-- On servers with SneakyAV: voice chat built in, with a microphone test that plays back how you sound.
+- On servers with SneakyAV: voice chat built in, with background noise removal, a volume for each player,
+  and a microphone test that plays back how you sound.
 - See whether voice chat's icons are showing or hidden, and switch them.
 - Sing karaoke in time with the music.
 - Songs that play often are saved on your computer, so they only download once.

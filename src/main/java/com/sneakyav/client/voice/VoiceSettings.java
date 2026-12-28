@@ -8,12 +8,16 @@ import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** The player's voice settings, in config/sneakyavclient-voice.properties. Read by every thread, changed by the client's. */
 final class VoiceSettings {
-    static final float QUIETEST_MIC = -12, LOUDEST_MIC = 24, LEAST_THRESHOLD = -70, MOST_THRESHOLD = -15;
+    static final float QUIETEST_MIC = -12, LOUDEST_MIC = 24, LEAST_THRESHOLD = -70, MOST_THRESHOLD = -15, LOUDEST_PLAYER = 4;
+    private static final String PLAYER = "player-volume.";
 
     /** The microphone's name, empty = the system's default. */
     volatile String microphone = "";
@@ -25,6 +29,10 @@ final class VoiceSettings {
     volatile float micVolume;
     /** Everyone's voices, 0 to 2. */
     volatile float volume = 1;
+    /** Take noise out of the microphone's sound. */
+    volatile boolean suppressNoise = true;
+    /** The voices of single players, 0 to {@link #LOUDEST_PLAYER}; those not in it are at 1. */
+    private final Map<UUID, Float> players = new ConcurrentHashMap<>();
     volatile boolean muted;
     /** Servers, as host:port, where the player turned the microphone on. It stays closed on any other. */
     volatile Set<String> servers = Set.of();
@@ -50,9 +58,27 @@ final class VoiceSettings {
         threshold = number(p, "threshold-db", threshold, LEAST_THRESHOLD, MOST_THRESHOLD);
         micVolume = number(p, "microphone-volume-db", micVolume, QUIETEST_MIC, LOUDEST_MIC);
         volume = number(p, "voices-volume", volume, 0, 2);
+        suppressNoise = Boolean.parseBoolean(p.getProperty("suppress-noise", "true"));
+        for (String key : p.stringPropertyNames()) {
+            if (!key.startsWith(PLAYER)) continue;
+            try {
+                volumeOf(UUID.fromString(key.substring(PLAYER.length())), number(p, key, 1, 0, LOUDEST_PLAYER));
+            } catch (IllegalArgumentException e) {
+                // not a player
+            }
+        }
         muted = Boolean.parseBoolean(p.getProperty("muted"));
         servers = Set.of(p.getProperty("microphone-servers", "").lines().filter(s -> !s.isBlank()).distinct().toArray(String[]::new));
         deafened = Boolean.parseBoolean(p.getProperty("deafened"));
+    }
+
+    float volumeOf(UUID player) {
+        return player == null ? 1 : players.getOrDefault(player, 1f);
+    }
+
+    void volumeOf(UUID player, float volume) {
+        if (volume == 1 || !(volume >= 0)) players.remove(player);
+        else players.put(player, Math.min(volume, LOUDEST_PLAYER));
     }
 
     private static float number(Properties p, String key, float otherwise, float least, float most) {
@@ -71,6 +97,8 @@ final class VoiceSettings {
         p.setProperty("threshold-db", Float.toString(threshold));
         p.setProperty("microphone-volume-db", Float.toString(micVolume));
         p.setProperty("voices-volume", Float.toString(volume));
+        p.setProperty("suppress-noise", Boolean.toString(suppressNoise));
+        players.forEach((player, volume) -> p.setProperty(PLAYER + player, Float.toString(volume)));
         p.setProperty("muted", Boolean.toString(muted));
         p.setProperty("microphone-servers", String.join("\n", servers));
         p.setProperty("deafened", Boolean.toString(deafened));

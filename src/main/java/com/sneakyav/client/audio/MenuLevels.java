@@ -1,5 +1,6 @@
 package com.sneakyav.client.audio;
 
+import com.sneakyav.client.audio.voice.PlayerVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
@@ -21,21 +22,28 @@ final class MenuLevels {
     private MenuLevels() {
     }
 
-    static void poll(VoiceChat voice) {
+    /** {@code people} and {@code sounds} may each be null. */
+    static void poll(PlayerVolumes people, VoiceChat sounds) {
         VoiceOutput output = VoiceOutput.get();
         long at = System.nanoTime() + BUFFERED_NANOS + (output == null ? 0 : output.laterThanUsualNanos());
+        if (people != null) players(people, at);
+        if (sounds == null) return;
+        double overall = GroupVolumes.valid(sounds.overallVolume());
+        for (String category : sounds.categories()) {
+            double db = sounds.categoryLevel(category);
+            if (db > SILENT_DB) add(Meters.sound(category), db, GroupVolumes.valid(sounds.categoryVolume(category)) * overall, at);
+        }
+    }
+
+    private static void players(PlayerVolumes voice, long at) {
         double overall = GroupVolumes.valid(voice.overallVolume());
         UUID ownGroup = voice.ownGroup();
-        for (VoiceChat.Account account : voice.players()) {
+        for (PlayerVolumes.Account account : voice.players()) {
             double db = voice.playerLevel(account.id());
             if (!(db > SILENT_DB)) continue;
             boolean together = ownGroup != null && ownGroup.equals(account.group());
             double near = together ? 1 : nearness(account.id(), voice.range());
             add(Meters.player(account.id()), db, GroupVolumes.valid(voice.playerVolume(account.id())) * overall * near, at);
-        }
-        for (String category : voice.categories()) {
-            double db = voice.categoryLevel(category);
-            if (db > SILENT_DB) add(Meters.sound(category), db, GroupVolumes.valid(voice.categoryVolume(category)) * overall, at);
         }
     }
 

@@ -43,8 +43,10 @@ public final class VoiceScreen extends Screen {
         button(x, y, w, () -> "Microphone: " + (s.microphone.isEmpty() ? "System default" : s.microphone.replaceFirst("^OpenAL Soft on (?=.)", "")),
                 "Click for the next one", this::nextMicrophone);
         y += 24;
-        button(x, y, w, () -> "Talk: " + (s.pushToTalk ? "while a key is held" : "when you speak"),
+        button(x, y, half, () -> "Talk: " + (s.pushToTalk ? "while a key is held" : "when you speak"),
                 "The keys for talking, whispering and shouting are in Options, Controls, Key Binds.", () -> s.pushToTalk = !s.pushToTalk);
+        button(x + half + 4, y, half, () -> "Remove noise: " + (s.suppressNoise ? "on" : "off"),
+                "Takes fans, keyboards and other noise out of your voice. Turn it off to play music or an instrument.", () -> s.suppressNoise = !s.suppressNoise);
         y += 24;
         slider(x, y, w, s.micVolume, VoiceSettings.QUIETEST_MIC, VoiceSettings.LOUDEST_MIC,
                 v -> "Microphone volume: " + (v > 0 ? "+" : "") + Math.round(v) + " dB", v -> s.micVolume = Math.round(v));

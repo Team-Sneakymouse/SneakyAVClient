@@ -3,6 +3,7 @@ package com.sneakyav.client.voice;
 import com.sneakyav.client.audio.AudioType;
 import com.sneakyav.client.audio.Ears;
 import com.sneakyav.client.audio.Speaker;
+import com.sneakyav.client.audio.voice.PlayerVolumes;
 import com.sneakyav.protocol.VoiceMessage;
 import com.sneakyav.protocol.VoicePacket;
 import net.fabricmc.loader.api.FabricLoader;
@@ -31,6 +32,7 @@ public final class VoiceClient {
     final VoiceSettings settings;
     final MicTest test = new MicTest();
     private final VoicePlayer player;
+    private final VoicePlayers players = new VoicePlayers(this);
     private final Map<Integer, UUID> speakers = new ConcurrentHashMap<>();
     private volatile VoiceLink link;
     private volatile VoiceMessage.Rules rules;
@@ -67,6 +69,29 @@ public final class VoiceClient {
     /** Whether this server has our voice chat and we are on it. */
     public boolean connected() {
         return link != null;
+    }
+
+    /** The other players and their volumes, for the audio menu. */
+    public PlayerVolumes players() {
+        return players;
+    }
+
+    /** Whoever was heard since joining. */
+    Set<UUID> heardPlayers() {
+        return new HashSet<>(speakers.values());
+    }
+
+    /** How loud {@code player} is talking, see {@link VoicePlayer#level}. */
+    float levelOf(UUID player) {
+        float most = Level.SILENT;
+        for (var s : speakers.entrySet()) if (s.getValue().equals(player)) most = Math.max(most, this.player.level(s.getKey()));
+        return most;
+    }
+
+    /** How far talking carries here, in blocks; 0 while unknown. */
+    float range() {
+        VoiceMessage.Rules r = rules;
+        return r == null ? 0 : r.normal();
     }
 
     /** For the settings: how voice travels. */
@@ -185,6 +210,7 @@ public final class VoiceClient {
 
     private void microphone() {
         MicInput input = null;
+        Denoiser denoiser = null;
         String name = null;
         short[] frame = new short[VoicePacket.FRAME_SAMPLES];
         VoiceLink[] to = {null}; // the session this talk belongs to
@@ -213,6 +239,7 @@ public final class VoiceClient {
                 if (input == null) {
                     name = settings.microphone;
                     input = MicInput.open(name);
+                    denoiser = null; // it learned the noise of the other one
                     noMicrophone = input == null;
                     if (input == null) {
                         quiet(chain);
@@ -227,6 +254,11 @@ public final class VoiceClient {
                     input = null;
                     quiet(chain);
                     continue;
+                }
+                if (!settings.suppressNoise) denoiser = null;
+                else {
+                    if (denoiser == null) denoiser = new Denoiser();
+                    denoiser.clean(frame);
                 }
                 MicChain.amplify(frame, settings.micVolume);
                 level = Level.of(frame);
@@ -284,7 +316,7 @@ public final class VoiceClient {
 
         @Override
         public float volume(int speaker) {
-            return settings.deafened ? 0 : settings.volume;
+            return settings.deafened ? 0 : settings.volume * settings.volumeOf(speakers.get(speaker));
         }
 
         @Override

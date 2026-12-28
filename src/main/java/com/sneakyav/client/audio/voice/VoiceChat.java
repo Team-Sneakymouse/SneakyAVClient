@@ -3,21 +3,16 @@ package com.sneakyav.client.audio.voice;
 import com.sneakyav.client.audio.MixerModel;
 
 import java.util.List;
-import java.util.UUID;
 
 /**
  * Everything the audio menu needs from Simple Voice Chat, so the menu itself knows nothing of it. Set only when voice
  * chat is installed. Nothing here throws: what this version of voice chat doesn't have or can't do says so, and stays
  * off. Client thread only.
  */
-public interface VoiceChat {
+public interface VoiceChat extends PlayerVolumes {
 
     /** Voice chat's screens. */
     enum Page { SPEAKER, MICROPHONE, SETTINGS, MENU, VOLUMES }
-
-    /** An account on the server that voice chat knows of; {@code group} is its voice chat group, or null. */
-    record Account(UUID id, String name, UUID group) {
-    }
 
     /** False only while its first-time setup is known to be unfinished: then its key is left to it. */
     boolean setupFinished();
@@ -53,18 +48,6 @@ public interface VoiceChat {
     /** Takes effect at once and is saved, as with voice chat's own button and key. */
     void iconsHidden(boolean hidden);
 
-    boolean playersSupported();
-
-    /** Everyone else on the server. */
-    List<Account> players();
-
-    double playerVolume(UUID player);
-
-    /** Takes effect at once; {@link #savePlayers} writes it to voice chat's own config file. */
-    void playerVolume(UUID player, String name, double volume);
-
-    void savePlayers();
-
     boolean soundsSupported();
 
     /** "Everything else" first, then the categories server plugins registered, by name. */
@@ -80,31 +63,11 @@ public interface VoiceChat {
 
     void saveCategories();
 
-    /** The server's voice chat distance in blocks, or 0 while that isn't known. */
-    double range();
-
-    /** Your own voice chat group, or null. */
-    UUID ownGroup();
-
-    boolean talking(UUID player);
-
-    /**
-     * The peak level of what was last played for this player, in dB below full scale before any volume; -127 when
-     * nothing came just now or this version can't say.
-     */
-    double playerLevel(UUID player);
-
-    /** Whether {@link #playerLevel} works. */
-    boolean playerLevels();
-
     /** Whether {@link #categoryLevel} works. */
     boolean categoryLevels();
 
     /** As {@link #playerLevel}, for a category a server plugin registered. */
     double categoryLevel(String category);
-
-    /** Voice chat's own overall volume, over all the others. */
-    double overallVolume();
 
     static VoiceChat get() {
         return Holder.voice;

@@ -25,13 +25,24 @@ saved, and is gone after it played. While the test runs, the player isn't sent e
 
 ## The parts (`client/voice`)
 
-- `MicInput` the microphone through OpenAL, `MicChain` volume, voice activation or key, and Opus (Concentus, pure Java, 32 kbit/s).
+- `MicInput` the microphone through OpenAL, `Denoiser` takes the noise out, `MicChain` volume, voice activation or key, and Opus (Concentus, pure Java, 32 kbit/s).
 - `VoiceLink` the encrypted connection: UDP, and the game connection while UDP doesn't get through.
 - `JitterBuffer` puts packets in order, waits as briefly as the connection allows, and fills in lost ones.
 - `VoicePlayer` plays everyone from where they stand, on its own thread and sound context.
 - `VoiceClient` ties them together. `VoiceScreen`, `VoiceKeys` and `VoiceIcon` are what the player sees.
 
-Not there yet: noise suppression, a volume per player, and sound through walls.
+- `VoicePlayers` gives the audio menu's Players tab everyone's volume and level (`PlayerVolumes`, which Simple Voice Chat
+  has too, for servers with that).
+
+Not there yet: sound through walls, and room echo.
+
+## Noise suppression
+
+`Denoiser` is RNNoise 0.1 in Java, with its trained network in `assets/sneakyavclient/rnnoise.bin`: the numbers of the original's
+`rnn_data.c` (commit 6cbfd53), one byte each, layer by layer as weights, recurrent weights, bias. Its sound is the original's to a rounding error, which
+`DenoiserTest` checks. It costs about 0.5 ms per 20 ms frame and delays the voice by 10 ms. It is on unless the player turns
+it off in the voice settings (it takes music for noise), and works before the microphone's volume and the level that counts as speaking, so
+the meter and the microphone test show what others hear.
 
 ## Testing without a microphone
 

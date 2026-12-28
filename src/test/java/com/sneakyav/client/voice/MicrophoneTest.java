@@ -142,18 +142,29 @@ class MicrophoneTest {
         a.pushToTalk = true;
         a.micVolume = 6;
         a.servers = java.util.Set.of("play.example.net", "127.0.0.1:25565");
+        java.util.UUID loud = new java.util.UUID(1, 2), normal = new java.util.UUID(3, 4);
+        a.volumeOf(loud, 9);
+        a.volumeOf(normal, 0);
+        a.volumeOf(normal, 1);
+        a.suppressNoise = false;
         a.save();
+        assertFalse(java.nio.file.Files.readString(dir.resolve("config/v.properties")).contains(normal.toString()));
         VoiceSettings b = new VoiceSettings(dir.resolve("config/v.properties"));
         b.load();
         assertEquals(a.microphone, b.microphone);
         assertTrue(b.pushToTalk);
         assertEquals(a.servers, b.servers);
         assertEquals(6, b.micVolume);
-        java.nio.file.Files.writeString(dir.resolve("config/v.properties"), "microphone-volume-db=900\nthreshold-db=x\nvoices-volume=NaN\n");
+        assertEquals(VoiceSettings.LOUDEST_PLAYER, b.volumeOf(loud));
+        assertEquals(1, b.volumeOf(normal));
+        assertFalse(b.suppressNoise);
+        java.nio.file.Files.writeString(dir.resolve("config/v.properties"), "microphone-volume-db=900\nthreshold-db=x\nvoices-volume=NaN\nplayer-volume.x=2\nplayer-volume." + loud + "=NaN\n");
         VoiceSettings c = new VoiceSettings(dir.resolve("config/v.properties"));
         c.load();
         assertEquals(0, c.micVolume);
         assertEquals(-45, c.threshold);
         assertEquals(1, c.volume);
+        assertEquals(1, c.volumeOf(loud));
+        assertTrue(c.suppressNoise);
     }
 }

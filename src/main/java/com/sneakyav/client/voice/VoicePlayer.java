@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Plays everyone's voices, each from where they stand, on a thread and sound context of its own. */
 final class VoicePlayer implements AutoCloseable {
@@ -26,7 +27,7 @@ final class VoicePlayer implements AutoCloseable {
 
         AudioType audioType();
 
-        /** How loud a speaker is played, 0 to 2, by their number. */
+        /** How loud a speaker is played, by their number: 1 = as they are, more is louder. */
         float volume(int speaker);
 
         Speaker open(String device, AudioType type);
@@ -58,6 +59,12 @@ final class VoicePlayer implements AutoCloseable {
     private String device;
     private AudioType type;
     private long retryAt;
+
+    /** How loud a speaker's last frame was, before any volume, and when it was queued. */
+    private record Played(float db, long at) { }
+
+    private static final long JUST_NOW = 200_000_000L;
+    private final Map<Integer, Played> levels = new ConcurrentHashMap<>();
 
     /** A recording of the player's own, for the microphone test. */
     private static final class Own {
@@ -129,7 +136,8 @@ final class VoicePlayer implements AutoCloseable {
         }
 
         void fill(long now) {
-            out.voice.gain(game.volume(id));
+            float volume = game.volume(id);
+            out.voice.gain(Math.min(1, volume)); // the device plays nothing louder than it is
             while (out.wants()) {
                 JitterBuffer.Next next = jitter.next(now);
                 if (next.kind() == JitterBuffer.Kind.SILENCE) { // the next talk starts from nothing, as it does where it comes from
@@ -139,7 +147,10 @@ final class VoicePlayer implements AutoCloseable {
                 }
                 fresh = false;
                 usedAt = now;
-                out.queue(decode(next), speaker);
+                short[] pcm = decode(next);
+                levels.put(id, new Played(Level.peak(pcm), now));
+                if (volume > 1) MicChain.scale(pcm, volume);
+                out.queue(pcm, speaker);
             }
         }
 
@@ -165,6 +176,12 @@ final class VoicePlayer implements AutoCloseable {
     /** From here on only voices of {@code session} are played, and the ones playing stop. 0 = none. Any thread. */
     void session(int session) {
         this.session = session;
+    }
+
+    /** The peak of what {@code speaker} said just now, in dB before any volume; {@link Level#SILENT} if nothing. Any thread. */
+    float level(int speaker) {
+        Played p = levels.get(speaker);
+        return p == null || System.nanoTime() - p.at() > JUST_NOW ? Level.SILENT : p.db();
     }
 
     /** Voices from the server. Any thread. */
@@ -212,6 +229,7 @@ final class VoicePlayer implements AutoCloseable {
             playing = session;
             streams.values().forEach(s -> s.out.voice.close());
             streams.clear();
+            levels.clear();
         }
         boolean ready = ready(now);
         Arrived a;
@@ -234,6 +252,7 @@ final class VoicePlayer implements AutoCloseable {
             s.fill(now);
             if (now - s.usedAt < IDLE_NANOS) return false;
             s.out.voice.close();
+            levels.remove(s.id);
             return true;
         });
         own(now);

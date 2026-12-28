@@ -1,5 +1,6 @@
 package com.sneakyav.client.audio;
 
+import com.sneakyav.client.audio.voice.PlayerVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
 import com.sneakyav.client.voice.VoiceClient;
 import com.sneakyav.client.voice.VoiceScreen;
@@ -294,11 +295,12 @@ final class AudioScreen extends Screen {
 
     private void volumes(boolean players) {
         VoiceChat voice = VoiceChat.get();
-        if (voice == null) {
+        PlayerVolumes people = players ? PlayerVolumes.current() : null;
+        if (players ? people == null : voice == null) {
             middle(NEEDS_VOICE_CHAT);
             return;
         }
-        if (!(players ? voice.playersSupported() : voice.soundsSupported())) {
+        if (!(players ? people.playersSupported() : voice.soundsSupported())) {
             middle(UNSUPPORTED);
             Button own = page("Open voice chat volumes", voice, VoiceChat.Page.VOLUMES);
             own.setRectangle(200, 20, width / 2 - 100, height / 2);
@@ -315,7 +317,7 @@ final class AudioScreen extends Screen {
                 "List only what there is sound from"))).build();
         addRenderableWidget(heard);
         refresh.add(() -> {
-            heard.active = MixerView.canFilter(voice, players);
+            heard.active = MixerView.canFilter(people, voice);
             heard.setMessage(Component.literal(heard.active ? heardLabel() : "Heard now: off"));
         });
         search.setHint(Component.literal("Search").withStyle(style -> style.withColor(DIM)));
@@ -324,7 +326,7 @@ final class AudioScreen extends Screen {
         search.setResponder(text -> searched = text);
         addRenderableWidget(search);
         setInitialFocus(search);
-        MixerView view = new MixerView(voice, players, width, 52, height - 40);
+        MixerView view = new MixerView(people, voice, width, 52, height - 40);
         mixer = view;
         addRenderableWidget(new Canvas(0, 52, width, height - 76, graphics -> {
             view.filter(searched);
@@ -537,8 +539,7 @@ final class AudioScreen extends Screen {
     @Override
     public void tick() {
         refresh.forEach(Runnable::run);
-        VoiceChat voice = VoiceChat.get();
-        if (voice != null) MenuLevels.poll(voice);
+        MenuLevels.poll(PlayerVolumes.current(), VoiceChat.get());
         Meters.LIVE.tick(System.nanoTime());
         if (shown == Tab.SONGS && ++ticks % USAGE_TICKS == 0 && usage.isDone()) usage = AudioModule.cache.usage();
     }

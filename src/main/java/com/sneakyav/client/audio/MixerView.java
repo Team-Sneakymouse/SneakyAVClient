@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.sneakyav.client.audio.MixerModel.Entry;
 import com.sneakyav.client.audio.MixerModel.Header;
 import com.sneakyav.client.audio.MixerModel.Row;
+import com.sneakyav.client.audio.voice.PlayerVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -57,6 +58,8 @@ final class MixerView {
 
     private final Minecraft minecraft = Minecraft.getInstance();
     private final Font font = minecraft.font;
+    /** One of them: the players, or the server's sounds. */
+    private final PlayerVolumes people;
     private final VoiceChat voice;
     private final boolean players;
     private final int left, right, top, bottom, sliderWidth;
@@ -72,9 +75,10 @@ final class MixerView {
     /** Its volume when the drag began. */
     private double draggedFrom;
 
-    MixerView(VoiceChat voice, boolean players, int width, int top, int bottom) {
+    MixerView(PlayerVolumes people, VoiceChat voice, int width, int top, int bottom) {
+        this.people = people;
         this.voice = voice;
-        this.players = players;
+        this.players = people != null;
         int panel = Math.min(width - 20, WIDEST);
         this.left = (width - panel) / 2;
         this.right = left + panel;
@@ -89,12 +93,12 @@ final class MixerView {
     }
 
     /** Whether "Heard now" can work on this tab: without voice chat's levels it would only hide. */
-    static boolean canFilter(VoiceChat voice, boolean players) {
-        return players ? voice.playerLevels() : voice.categoryLevels();
+    static boolean canFilter(PlayerVolumes people, VoiceChat voice) {
+        return people != null ? people.playerLevels() : voice.categoryLevels();
     }
 
     private boolean only() {
-        return heardOnly && canFilter(voice, players);
+        return heardOnly && canFilter(people, voice);
     }
 
     /** The server's character name, or the tab list's while it has sent none. */
@@ -124,27 +128,27 @@ final class MixerView {
         return row instanceof Entry entry && entry.player() != null && !present.contains(entry.player());
     }
 
-    private static Set<UUID> ids(List<VoiceChat.Account> accounts) {
-        return accounts.stream().map(VoiceChat.Account::id).collect(Collectors.toSet());
+    private static Set<UUID> ids(List<PlayerVolumes.Account> accounts) {
+        return accounts.stream().map(PlayerVolumes.Account::id).collect(Collectors.toSet());
     }
 
     /** {@code accounts} are the players on the server, for the Players tab. */
-    private List<Row> build(List<VoiceChat.Account> accounts) {
+    private List<Row> build(List<PlayerVolumes.Account> accounts) {
         long now = System.nanoTime();
         if (!players) {
             List<MixerModel.Sound> sounds = HeardSliders.live().among(voice.sounds(), voice.categories());
             if (only()) sounds = sounds.stream().filter(sound -> Meters.LIVE.heard(Meters.sound(sound.id()), now)).toList();
             return MixerModel.sounds(sounds, filter, COLLAPSED);
         }
-        double range = voice.range();
-        UUID ownGroup = voice.ownGroup();
-        List<MixerModel.Person> people = new ArrayList<>();
-        for (VoiceChat.Account account : accounts) {
+        double range = people.range();
+        UUID ownGroup = people.ownGroup();
+        List<MixerModel.Person> found = new ArrayList<>();
+        for (PlayerVolumes.Account account : accounts) {
             if (only() && !Meters.LIVE.heard(Meters.player(account.id()), now)) continue;
             boolean near = MixerModel.near(distance(account.id()), range, account.group(), ownGroup);
-            people.add(new MixerModel.Person(account.id(), account.name(), character(account.id()), near));
+            found.add(new MixerModel.Person(account.id(), account.name(), character(account.id()), near));
         }
-        return MixerModel.players(people, filter, COLLAPSED);
+        return MixerModel.players(found, filter, COLLAPSED);
     }
 
     /** How far that player is from you, or null when they aren't loaded around you. */
@@ -161,7 +165,7 @@ final class MixerView {
     void render(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         // A row under the mouse's hand stays where it is: the list isn't rebuilt while one of its controls is pointed at
         // or dragged, unless the search or the toggle changed
-        List<VoiceChat.Account> accounts = players ? voice.players() : List.of();
+        List<PlayerVolumes.Account> accounts = players ? people.players() : List.of();
         present = ids(accounts);
         String wanted = only() + " " + filter;
         if (!(only() && wanted.equals(built) && (dragging != null || onControls(mouseX, mouseY)))) rows = build(accounts);
@@ -224,7 +228,7 @@ final class MixerView {
         if (entry.player() != null) {
             PlayerFaceExtractor.extractRenderState(graphics, skin(entry.player()), textX, y + (ROW - FACE) / 2, FACE);
             textX += FACE + 5;
-            talking = voice.talking(entry.player());
+            talking = people.talking(entry.player());
         }
         int room = muteX() - 6 - textX;
         if (entry.player() != null) {
@@ -303,9 +307,9 @@ final class MixerView {
 
     private Component footer() {
         String hint = "Drag to set, right-click for 100%";
-        double range = voice.range();
+        double range = players ? people.range() : 0;
         if (!players || range <= 0) return Component.literal(hint);
-        String reach = "Voice range: " + Math.round(range) + " blocks or your group";
+        String reach = "Voice range: " + Math.round(range) + " blocks" + (people instanceof VoiceChat ? " or your group" : "");
         String both = reach + "  |  " + hint;
         return Component.literal(font.width(both) <= right - left ? both : reach);
     }
@@ -324,7 +328,7 @@ final class MixerView {
 
     boolean clicked(MouseButtonEvent event) {
         Row row = rowAt(event.x(), event.y());
-        if (players) present = ids(voice.players()); // someone may have left since the last frame
+        if (players) present = ids(people.players()); // someone may have left since the last frame
         if (gone(row)) return true;
         boolean slides = row instanceof Entry || (row instanceof Header header && header.mix() != null);
         if (slides && event.x() >= muteX() && event.x() < muteX() + MUTE) {

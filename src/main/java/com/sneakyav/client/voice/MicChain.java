@@ -40,8 +40,10 @@ final class MicChain {
 
     /** Turns {@code frame} up or down by {@code db}; what gets too loud is rounded off instead of cut. */
     static void amplify(short[] frame, float db) {
-        if (db == 0) return;
-        float factor = Level.factor(db);
+        if (db != 0) scale(frame, Level.factor(db));
+    }
+
+    static void scale(short[] frame, float factor) {
         for (int i = 0; i < frame.length; i++) {
             float s = frame[i] * factor / 32768;
             float size = Math.abs(s);
