@@ -22,6 +22,7 @@ class VoicePlayerTest {
     private volatile float volume = 1, master = 1;
     private volatile double[] entity;
     private final List<Integer> heard = new CopyOnWriteArrayList<>();
+    private final List<Float> own = new CopyOnWriteArrayList<>();
 
     private final class Sound implements Speaker.Voice {
         volatile boolean closed, flat;
@@ -80,6 +81,12 @@ class VoicePlayerTest {
         public double[] entity(int speaker) { return entity; }
         public void heard(int speaker) { heard.add(speaker); }
 
+        public boolean ownVoice(int speaker, short[] pcm, com.sneakyav.client.api.VoiceAddon.Place from) {
+            if (speaker != 9) return false;
+            own.add(from == null ? null : from.range());
+            return true;
+        }
+
         public Speaker open(String device, AudioType type) {
             return new Speaker() {
                 public long nanos() { return System.nanoTime(); }
@@ -127,6 +134,21 @@ class VoicePlayerTest {
         assertEquals(1, voices.size());
         player.heard(2, talk(7, 0, 20));
         await(() -> voices.size() == 2 && voices.get(1).blocks > 8);
+    }
+
+    @Test
+    void whatAnAddonKeepsFromThePlayerIsSilent() throws Exception {
+        List<VoicePacket.Entry> hum = new ArrayList<>();
+        MicChain chain = new MicChain(m -> hum.add(new VoicePacket.Entry(9, 0, false, false, m.seq(), 14, 1, 2, 3, m.opus())));
+        short[] frame = new short[960];
+        for (int i = 0; i < frame.length; i++) frame[i] = (short) (3000 * Math.sin(2 * Math.PI * 250 * i / 48_000));
+        for (int i = 0; i < 20; i++) chain.frame(frame, true, 0, 0);
+        player.session(1);
+        player.heard(1, hum);
+        await(() -> own.size() > 8);
+        assertEquals(14f, own.getFirst());
+        await(() -> voices.getFirst().blocks > 15);
+        assertEquals(0, voices.getFirst().peak);
     }
 
     @Test

@@ -35,7 +35,7 @@ class VoiceProtocolTest {
     @Test
     void messagesDecodeToThemselves() throws IOException {
         for (VoiceMessage m : List.of(new VoiceMessage.Offer(-5, KEY, NONCE, "play.example", 24454), new VoiceMessage.Answer(-5, KEY),
-                new VoiceMessage.Rules(3, 14, 7, 28), new VoiceMessage.Speaker(65535, new UUID(1, 2)), new VoiceMessage.State(2),
+                new VoiceMessage.Rules(3, 14, 7, 28), new VoiceMessage.Speaker(65535, new UUID(1, 2)), new VoiceMessage.Speaker(1, new UUID(1, 2), true), new VoiceMessage.State(2),
                 new VoiceMessage.Frame(new byte[]{1, 2, 3}), new VoiceMessage.Sliders(List.of(new VoiceMessage.Slider("music", "Music", "Songs in the streets"),
                         new VoiceMessage.Slider("env", "Birds", ""))), new VoiceMessage.Sound(65535, "music", -1))) {
             byte[] bytes = m.encode();

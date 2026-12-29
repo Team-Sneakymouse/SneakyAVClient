@@ -1,5 +1,6 @@
 package com.sneakyav.client.voice;
 
+import com.sneakyav.client.api.VoiceAddon;
 import com.sneakyav.client.audio.AudioType;
 import com.sneakyav.client.audio.Speaker;
 import com.sneakyav.protocol.VoicePacket;
@@ -47,6 +48,11 @@ final class VoicePlayer implements AutoCloseable {
 
         /** There is sound from this speaker or sound, whatever its volume. */
         void heard(int speaker);
+
+        /** If it's the player's own voice, out of somebody else: whether it isn't to be heard. {@code from} null = from everywhere. */
+        default boolean ownVoice(int speaker, short[] pcm, VoiceAddon.Place from) {
+            return false;
+        }
 
         Speaker open(String device, AudioType type);
     }
@@ -204,6 +210,7 @@ final class VoicePlayer implements AutoCloseable {
                 fresh = false;
                 usedAt = now;
                 short[] pcm = decode(next);
+                if (game.ownVoice(id, pcm, from.flat() ? null : new VoiceAddon.Place(x, y, z, from.range()))) Arrays.fill(pcm, (short) 0);
                 Played played = new Played(Level.peak(pcm), near(), now);
                 levels.put(id, played);
                 if (played.db() > Level.SILENT && played.near() > 0) game.heard(id);

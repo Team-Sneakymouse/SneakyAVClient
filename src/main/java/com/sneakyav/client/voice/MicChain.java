@@ -1,5 +1,7 @@
 package com.sneakyav.client.voice;
 
+import com.sneakyav.client.api.VoiceAddon;
+import com.sneakyav.client.api.VoiceAddons;
 import com.sneakyav.protocol.VoicePacket;
 import org.concentus.OpusApplication;
 import org.concentus.OpusEncoder;
@@ -8,6 +10,7 @@ import org.concentus.OpusSignal;
 
 import java.util.Arrays;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** From a microphone frame to what is sent: the player's volume, whether they talk, and Opus. The mic thread's only. */
 final class MicChain {
@@ -40,6 +43,8 @@ final class MicChain {
     private final Gate gate = new Gate();
     private final OpusEncoder encoder;
     private final Consumer<VoicePacket.Mic> out;
+    private final Supplier<VoiceAddon> addon;
+    private VoiceAddon.Whose whose = VoiceAddon.Whose.OWN;
     private final byte[] packet = new byte[VoicePacket.MAX_OPUS];
     private short[] before;
     private int seq;
@@ -47,7 +52,12 @@ final class MicChain {
     private int mode;
 
     MicChain(Consumer<VoicePacket.Mic> out) {
+        this(out, VoiceAddons::now);
+    }
+
+    MicChain(Consumer<VoicePacket.Mic> out, Supplier<VoiceAddon> addon) {
         this.out = out;
+        this.addon = addon;
         try {
             encoder = new OpusEncoder(VoicePacket.SAMPLE_RATE, 1, OpusApplication.OPUS_APPLICATION_VOIP);
         } catch (OpusException e) {
@@ -82,11 +92,25 @@ final class MicChain {
      * @param threshold how loud, in dB, counts as talking when it's by voice
      */
     void frame(short[] frame, Boolean key, float threshold, int mode) {
+        frame(frame, key, key != null && key, key == null ? HANG_FRAMES : 0, threshold, mode);
+    }
+
+    /** {@code ownKey} and {@code tail} as for {@link VoiceAddon#frame}; {@code key} may be the add-on's too. */
+    void frame(short[] frame, Boolean key, boolean ownKey, int tail, float threshold, int mode) {
         if (!gate.open(frame, key, threshold)) {
             silence();
             before = frame.clone();
             return;
         }
+        VoiceAddon.Whose now = addon.get().frame(ownKey, tail);
+        if (now == VoiceAddon.Whose.NOBODY) {
+            before = null;
+            end();
+            return;
+        }
+        // a frame holds a rough copy of the one before, which must not be heard as somebody else's
+        if (now != whose) encoder.resetState();
+        whose = now;
         this.mode = mode;
         if (!talking) {
             talking = true;
@@ -102,9 +126,15 @@ final class MicChain {
     void silence() {
         gate.close();
         before = null;
+        addon.get().silence();
+        end();
+    }
+
+    private void end() {
         if (!talking) return;
         talking = false;
         out.accept(new VoicePacket.Mic(seq++, mode, new byte[0]));
+        addon.get().ended();
     }
 
     boolean talking() {
@@ -114,7 +144,9 @@ final class MicChain {
     private void send(short[] frame) {
         try {
             int n = encoder.encode(frame, 0, VoicePacket.FRAME_SAMPLES, packet, 0, packet.length);
-            if (n > 0) out.accept(new VoicePacket.Mic(seq++, mode, Arrays.copyOf(packet, n)));
+            if (n <= 0) return;
+            byte[] opus = Arrays.copyOf(packet, n);
+            out.accept(new VoicePacket.Mic(seq++, mode, whose == VoiceAddon.Whose.OTHER ? addon.get().encoded(opus) : opus));
         } catch (OpusException e) {
             throw new IllegalStateException(e);
         }

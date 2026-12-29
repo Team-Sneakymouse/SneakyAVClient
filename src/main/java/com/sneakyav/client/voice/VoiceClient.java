@@ -1,5 +1,7 @@
 package com.sneakyav.client.voice;
 
+import com.sneakyav.client.api.VoiceAddon;
+import com.sneakyav.client.api.VoiceAddons;
 import com.sneakyav.client.audio.AudioType;
 import com.sneakyav.client.audio.AudioModule;
 import com.sneakyav.client.audio.Ears;
@@ -42,7 +44,7 @@ public final class VoiceClient {
     private final ServerSounds sounds = new ServerSounds(this);
 
     /** Whose number in the bundles it is: a player's, or a sound's on {@code slider}, perhaps put on an entity. */
-    private record Source(UUID player, String slider, int entity) { }
+    private record Source(UUID player, String slider, int entity, boolean own) { }
 
     private final Map<Integer, Source> sources = new ConcurrentHashMap<>();
     /** Where the entities are that sounds were put on, as of the last tick. */
@@ -178,8 +180,8 @@ public final class VoiceClient {
     public void received(VoiceMessage message) {
         switch (message) {
             case VoiceMessage.Rules r -> rules = r;
-            case VoiceMessage.Speaker s -> sources.put(s.id(), new Source(s.player(), null, -1));
-            case VoiceMessage.Sound s -> sources.put(s.id(), new Source(null, s.slider(), s.entity()));
+            case VoiceMessage.Speaker s -> sources.put(s.id(), new Source(s.player(), null, -1, s.own()));
+            case VoiceMessage.Sound s -> sources.put(s.id(), new Source(null, s.slider(), s.entity(), false));
             case VoiceMessage.Sliders s -> sounds.sliders(s.sliders());
             case VoiceMessage.Frame f -> {
                 VoiceLink l = link;
@@ -348,7 +350,9 @@ public final class VoiceClient {
                 }
                 if (mayBeSent && maySend(now)) {
                     int mode = whisperKey ? VoicePacket.WHISPER : shoutKey && may(VoiceMessage.MAY_SHOUT) ? VoicePacket.SHOUT : VoicePacket.NORMAL;
-                    chain.frame(frame, key, settings.threshold, mode);
+                    // an add-on's key talks here, but doesn't sing
+                    Boolean talks = VoiceAddons.now().talks() ? Boolean.TRUE : key;
+                    chain.frame(frame, talks, special || settings.pushToTalk && talkKey, settings.pushToTalk ? 0 : MicChain.HANG_FRAMES, settings.threshold, mode);
                 } else chain.silence();
                 talking = sang || chain.talking();
             } catch (InterruptedException e) {
@@ -429,6 +433,12 @@ public final class VoiceClient {
         public void heard(int speaker) {
             Source s = sources.get(speaker);
             if (s != null && s.slider() != null) AudioModule.heard(s.slider());
+        }
+
+        @Override
+        public boolean ownVoice(int speaker, short[] pcm, VoiceAddon.Place from) {
+            Source s = sources.get(speaker);
+            return s != null && s.own() && VoiceAddons.now().ownVoice(s.player(), pcm, from);
         }
 
         @Override

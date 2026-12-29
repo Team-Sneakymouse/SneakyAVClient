@@ -1,5 +1,6 @@
 package com.sneakyav.client.voice;
 
+import com.sneakyav.client.api.VoiceAddon;
 import com.sneakyav.protocol.VoicePacket;
 import org.concentus.OpusDecoder;
 import org.junit.jupiter.api.Test;
@@ -184,5 +185,56 @@ class MicrophoneTest {
         java.nio.file.Files.writeString(dir.resolve("config/v.properties"), "player-volume." + loud + "=3.5\n");
         c.load();
         assertEquals(2, c.volumeOf(loud), "from when it went to 400%");
+    }
+
+    @Test
+    void anAddonDecidesWhoseAFrameIs() {
+        List<String> told = new ArrayList<>();
+        VoiceAddon.Whose[] whose = {VoiceAddon.Whose.OTHER};
+        MicChain chain = new MicChain(sent::add, () -> new VoiceAddon() {
+            @Override
+            public Whose frame(boolean ownKey, int tail) {
+                told.add(ownKey + " " + tail);
+                return whose[0];
+            }
+
+            @Override
+            public byte[] encoded(byte[] opus) {
+                byte[] marked = new byte[opus.length + 1];
+                marked[0] = 4;
+                System.arraycopy(opus, 0, marked, 1, opus.length);
+                return marked;
+            }
+
+            @Override
+            public void ended() {
+                told.add("ended");
+            }
+
+            @Override
+            public void silence() {
+                told.add("silence");
+            }
+        });
+        chain.frame(tone(-20, 0), true, false, 15, -45, VoicePacket.NORMAL);
+        assertEquals(4, sent.getLast().opus()[0], "marked");
+        whose[0] = VoiceAddon.Whose.OWN;
+        chain.frame(tone(-20, 1), true, true, 15, -45, VoicePacket.NORMAL);
+        assertEquals(0, sent.getLast().opus()[0] & 4, "one's own never looks marked");
+        whose[0] = VoiceAddon.Whose.NOBODY;
+        chain.frame(tone(-20, 2), true, false, 15, -45, VoicePacket.NORMAL);
+        chain.frame(tone(-20, 3), true, false, 15, -45, VoicePacket.NORMAL);
+        assertEquals(List.of(0, 1, 2), sent.stream().map(VoicePacket.Mic::seq).toList(), "kept back but for one end");
+        assertEquals(0, sent.getLast().opus().length);
+        chain.frame(tone(-20, 4), false, false, 15, -45, VoicePacket.NORMAL);
+        assertEquals(List.of("false 15", "true 15", "false 15", "ended", "false 15", "silence"), told);
+    }
+
+    @Test
+    void aKeyPressedWhileTypingIsALetterButOneHeldGoesOn() {
+        assertTrue(HeldKey.held(false, true, false));
+        assertFalse(HeldKey.held(false, true, true));
+        assertTrue(HeldKey.held(true, true, true));
+        assertFalse(HeldKey.held(true, false, false));
     }
 }

@@ -16,13 +16,14 @@ public final class VoiceKeys {
     public static void register() {
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("sneakyavclient", "voice"));
         KeyMapping talk = key("push_to_talk", category), whisper = key("whisper", category), shout = key("shout", category), mute = key("mute", category);
+        HeldKey talks = new HeldKey(talk), whispers = new HeldKey(whisper), shouts = new HeldKey(shout);
         VoiceClient voice = VoiceClient.get();
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             voice.master = client.options.getSoundSourceVolume(SoundSource.MASTER);
             voice.tick(client);
-            voice.talkKey = talk.isDown();
-            voice.whisperKey = whisper.isDown();
-            voice.shoutKey = shout.isDown();
+            voice.talkKey = talks.tick(client);
+            voice.whisperKey = whispers.tick(client);
+            voice.shoutKey = shouts.tick(client);
             boolean pressed = false;
             while (mute.consumeClick()) pressed = true;
             if (!pressed || !voice.connected()) return;

@@ -14,7 +14,7 @@ import java.util.UUID;
  * s->c OFFER(session, serverKey, nonce, host, port)  start voice; host "" = the address joined, port 0 = no UDP
  * c->s ANSWER(session, clientKey)                    both sides now have the session's keys ({@link VoiceCrypto})
  * s->c RULES(flags, normal, whisper, shout)          what the player may do, and how far each way of talking carries
- * s->c SPEAKER(id, player)                           whose voice the id in a bundle is, before its first bundle
+ * s->c SPEAKER(id, player, own)                      whose voice the id in a bundle is, before its first bundle; own = the receiver's own words
  * s->c SLIDERS(list of id, name, description)        the volume sliders for the server's own sounds, all of them each time
  * s->c SOUND(id, slider, entity)                     the id in a bundle is a sound of the server's, on that slider; entity -1 = none
  * c->s STATE(flags)                                  muted, deafened (a deafened player is sent no voices, but still sounds)
@@ -76,13 +76,19 @@ public sealed interface VoiceMessage {
         }
     }
 
-    record Speaker(int id, UUID player) implements VoiceMessage {
+    /** From now on {@code id} in bundles is {@code player}'s voice. {@code own} = what comes from it is what the receiver says themselves, through that player. */
+    record Speaker(int id, UUID player, boolean own) implements VoiceMessage {
+        public Speaker(int id, UUID player) {
+            this(id, player, false);
+        }
+
         @Override
         public byte[] encode() {
             return AvProtocol.encode(SPEAKER, out -> {
                 out.writeShort(id);
                 out.writeLong(player.getMostSignificantBits());
                 out.writeLong(player.getLeastSignificantBits());
+                out.writeBoolean(own);
             });
         }
     }
@@ -145,7 +151,7 @@ public sealed interface VoiceMessage {
                     AvProtocol.readUTF(in), in.readUnsignedShort());
             case ANSWER -> new Answer(in.readInt(), fixed(in, VoiceCrypto.KEY_BYTES));
             case RULES -> new Rules(in.readUnsignedByte(), range(in), range(in), range(in));
-            case SPEAKER -> new Speaker(in.readUnsignedShort(), new UUID(in.readLong(), in.readLong()));
+            case SPEAKER -> new Speaker(in.readUnsignedShort(), new UUID(in.readLong(), in.readLong()), in.readBoolean());
             case SLIDERS -> {
                 int n = AvProtocol.count(in, AvProtocol.MAX_LIST, 6);
                 List<Slider> sliders = new ArrayList<>(n);

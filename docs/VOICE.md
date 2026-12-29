@@ -31,6 +31,13 @@ saved, and is gone after it played. While the test runs, the player isn't sent e
 - `VoicePlayer` plays everyone from where they stand, on its own thread and sound context. How loud: Minecraft's Master Volume
   times "Everyone's voices" times the player's own volume, the last two 0 to 200%. The microphone test follows Master too.
 - `VoiceClient` ties them together. `VoiceScreen`, `VoiceKeys` and `VoiceIcon` are what the player sees.
+- `HeldKey` keeps a talk key held with an inventory or a menu open; one pressed while typing is a letter.
+
+## For our other client mods (`client/api`)
+
+`VoiceAddons.use(...)` sets a `VoiceAddon`: it can hold the microphone open with a key of its own, mark or keep back what is
+sent, and take the player's own words, as they come out of somebody else, instead of them being played. SneakyShadowDancing's
+partner key and stream echo work through it. It can't get around the player's mute.
 
 - `VoicePlayers` gives the audio menu's Players tab everyone's volume and level (`PlayerVolumes`, which Simple Voice Chat
   has too, for servers with that).
