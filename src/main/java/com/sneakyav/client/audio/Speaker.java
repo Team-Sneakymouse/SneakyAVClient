@@ -23,6 +23,15 @@ public interface Speaker extends AutoCloseable {
     /** Where the listener is and looks: position, forward and up, three each. */
     void listener(float[] pose);
 
+    /** The room the listener is in: how long it rings, and how loud that is next to the sound itself. */
+    record Room(float seconds, float level) {
+        public static final Room NONE = new Room(0, 0);
+    }
+
+    /** How the listener's room echoes, for voices that {@link Voice#echo}. A device that can't has no echo. */
+    default void room(Room room) {
+    }
+
     /** A new voice, or null if there's no room for one. */
     Voice open();
 
@@ -47,6 +56,10 @@ public interface Speaker extends AutoCloseable {
 
         /** How loud it is as a whole, 0 to 1: on what's queued already too. */
         void gain(float gain);
+
+        /** How much of it goes into the listener's room, 0 to 1, whatever its distance and gain. */
+        default void echo(float part) {
+        }
 
         /** Whether any of it has been heard. */
         boolean started();

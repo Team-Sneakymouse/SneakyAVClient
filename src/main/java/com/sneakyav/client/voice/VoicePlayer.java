@@ -54,6 +54,19 @@ final class VoicePlayer implements AutoCloseable {
             return false;
         }
 
+        /** Not muffled and without echo, though it has a place. */
+        float AS_IT_IS = -1;
+
+        /** Walls between the player and a speaker or sound that has a place, 0 = none, see {@link Acoustics#walls}; or {@link #AS_IT_IS}. */
+        default float walls(int speaker) {
+            return 0;
+        }
+
+        /** How the room echoes that the player is in. */
+        default Speaker.Room room() {
+            return Speaker.Room.NONE;
+        }
+
         Speaker open(String device, AudioType type);
     }
 
@@ -93,6 +106,8 @@ final class VoicePlayer implements AutoCloseable {
 
     private static final long JUST_NOW = 200_000_000L;
     private final Map<Integer, Played> levels = new ConcurrentHashMap<>();
+    /** Where each speaker or sound is that is playing and has a place: x, y, z and how far it carries. */
+    private final Map<Integer, double[]> placed = new ConcurrentHashMap<>();
     /** What the mod plays itself, by its slot. */
     private final Map<Integer, Local> locals = new ConcurrentHashMap<>();
 
@@ -157,6 +172,7 @@ final class VoicePlayer implements AutoCloseable {
         final OpusDecoder decoder;
         final short[] pcm = new short[VoicePacket.FRAME_SAMPLES];
         final Out out;
+        final Muffler muffler = new Muffler();
         long usedAt;
         private boolean fresh = true, known;
         /** The last frame of theirs, for how far it carries, and where that came from. */
@@ -179,13 +195,16 @@ final class VoicePlayer implements AutoCloseable {
             jitter.add(e.seq(), e.opus(), now);
             if (e.opus().length == 0) return; // an end says nothing of where the frames still waiting come from
             from = e;
-            if (e.flat()) out.voice.flat();
-            else {
+            if (e.flat()) {
+                out.voice.flat();
+                placed.remove(id);
+            } else {
                 double[] on = e.onEntity() ? game.entity(id) : null;
                 x = on == null ? e.x() : on[0];
                 y = on == null ? e.y() : on[1];
                 z = on == null ? e.z() : on[2];
                 out.voice.at(x, y, z, e.range());
+                placed.put(id, new double[]{x, y, z, e.range()});
             }
         }
 
@@ -200,6 +219,10 @@ final class VoicePlayer implements AutoCloseable {
             }
             float volume = game.master() * own; // together, so what Master takes off isn't cut off first
             out.voice.gain(Math.min(1, volume)); // the device plays nothing louder than it is
+            float walls = from.flat() ? Surroundings.AS_IT_IS : game.walls(id);
+            // a room is filled by who is in it; the other side of a wall, less so. With no room nothing goes in, or it would ring in the next one
+            out.voice.echo(walls < 0 || game.room().level() == 0 ? 0 : near() / (1 + walls));
+            if (walls < 0) muffler.reset();
             while (out.wants()) {
                 JitterBuffer.Next next = jitter.next(now);
                 if (next.kind() == JitterBuffer.Kind.SILENCE) { // the next talk starts from nothing, as it does where it comes from
@@ -214,6 +237,7 @@ final class VoicePlayer implements AutoCloseable {
                 Played played = new Played(Level.peak(pcm), near(), now);
                 levels.put(id, played);
                 if (played.db() > Level.SILENT && played.near() > 0) game.heard(id);
+                if (walls >= 0) muffler.apply(pcm, walls);
                 if (volume > 1) MicChain.scale(pcm, volume);
                 out.queue(pcm, speaker);
             }
@@ -261,6 +285,11 @@ final class VoicePlayer implements AutoCloseable {
     float nearness(int speaker) {
         Played p = levels.get(speaker);
         return p == null ? 0 : p.near();
+    }
+
+    /** Where the speakers and sounds are that are playing, by their number: x, y, z and how far each carries. Any thread. */
+    Map<Integer, double[]> placed() {
+        return placed;
     }
 
     /** Voices from the server. Any thread. */
@@ -332,6 +361,7 @@ final class VoicePlayer implements AutoCloseable {
                 return true;
             });
             levels.clear();
+            placed.clear();
         }
         boolean ready = ready(now);
         Arrived a;
@@ -350,11 +380,13 @@ final class VoicePlayer implements AutoCloseable {
         if (!ready) return;
         float[] ears = game.ears();
         if (ears != null) speaker.listener(ears);
+        speaker.room(game.room());
         streams.values().removeIf(s -> {
             s.fill(now);
             if (now - s.usedAt < IDLE_NANOS) return false;
             s.out.voice.close();
             levels.remove(s.id);
+            placed.remove(s.id);
             return true;
         });
         locals.forEach((slot, l) -> local(slot, l, now));
@@ -435,6 +467,7 @@ final class VoicePlayer implements AutoCloseable {
 
     private void closeSpeaker() {
         streams.clear();
+        placed.clear();
         locals.clear();
         Own o = own;
         if (o != null) finish(o);

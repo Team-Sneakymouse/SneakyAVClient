@@ -42,7 +42,20 @@ inventory or a menu open, for our own keys too; one pressed while typing is a le
 - `VoicePlayers` gives the audio menu's Players tab everyone's volume and level (`PlayerVolumes`, which Simple Voice Chat
   has too, for servers with that).
 
-Not there yet: sound through walls, and room echo.
+## Walls and room echo
+
+The mod works both out from the blocks around the player; the server has no part in it, and nobody has to mark rooms.
+"Walls and echo" in the voice settings turns it off. It is for everything that has a place: voices, and the server's
+sounds unless they carry further than 64 blocks (bells and announcements are meant to be heard as they are). Phone
+calls, radios and songs played to a player directly have none, and are never changed.
+
+- **Walls** (`Acoustics.walls`): blocks between ear and voice are added up by how far the line goes through them, up to 2
+  stone walls. It takes the best of 13 ways, straight and up to 3 blocks aside, so one is heard through an open doorway
+  nearby. Glass counts 0.7, a closed door, pane or slab 0.5, water 0.25, leaves 0.15, and barriers nothing, as furniture is made of them.
+  `Muffler` then closes a low-pass (800 Hz behind one wall) and takes 2.5 dB for each wall.
+- **Echo** (`Acoustics.feel`, `room`): 48 rays feel how far the walls are and what they are made of. Large, hard, closed rooms
+  ring for up to 3 s; homes, carpeted rooms and the open have none. One OpenAL reverb for the room the player is in.
+- `SoundSurroundings` does this in the client's tick, each voice every 4 ticks but at most 8 of them in one; `SoundBlocks` says what each block does.
 
 ## Noise suppression
 

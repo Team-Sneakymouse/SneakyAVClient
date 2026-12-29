@@ -34,6 +34,8 @@ final class VoiceSettings {
     volatile float volume = 1;
     /** Take noise out of the microphone's sound. */
     volatile boolean suppressNoise = true;
+    /** Voices and sounds are muffled by walls, and echo in rooms. */
+    volatile boolean acoustics = true;
     /** The voices of single players, 0 to {@link #LOUDEST}; those not in it are at 1. */
     private final Map<UUID, Float> players = new ConcurrentHashMap<>();
     /** The server's sounds by their slider's id, 0 to {@link #LOUDEST}; those not in it are at 1. */
@@ -64,6 +66,7 @@ final class VoiceSettings {
         micVolume = number(p, "microphone-volume-db", micVolume, QUIETEST_MIC, LOUDEST_MIC);
         volume = number(p, "voices-volume", volume, 0, LOUDEST);
         suppressNoise = Boolean.parseBoolean(p.getProperty("suppress-noise", "true"));
+        acoustics = Boolean.parseBoolean(p.getProperty("walls-and-echo", "true"));
         for (String key : p.stringPropertyNames()) {
             if (key.startsWith(SOUND)) soundVolume(key.substring(SOUND.length()), number(p, key, 1, 0, Float.MAX_VALUE));
             if (!key.startsWith(PLAYER)) continue;
@@ -113,6 +116,7 @@ final class VoiceSettings {
         p.setProperty("microphone-volume-db", Float.toString(micVolume));
         p.setProperty("voices-volume", Float.toString(volume));
         p.setProperty("suppress-noise", Boolean.toString(suppressNoise));
+        p.setProperty("walls-and-echo", Boolean.toString(acoustics));
         players.forEach((player, volume) -> p.setProperty(PLAYER + player, Float.toString(volume)));
         sounds.forEach((slider, volume) -> p.setProperty(SOUND + slider, Float.toString(volume)));
         p.setProperty("muted", Boolean.toString(muted));

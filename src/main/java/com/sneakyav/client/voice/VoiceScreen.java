@@ -73,7 +73,9 @@ public final class VoiceScreen extends Screen {
         line(x, y, w, () -> voice.noMicrophone ? "No microphone found. Does the launcher have permission to use it?"
                 : voice.test.verdict() == null ? "" : voice.test.verdict().text);
         y += 14;
-        slider(x, y, w, s.volume, 0, VoiceSettings.LOUDEST, v -> "Everyone's voices: " + Math.round(v * 100) + "%", v -> s.volume = (float) v);
+        button(x + half + 4, y, half, () -> "Walls and echo: " + (s.acoustics ? "on" : "off"),
+                "Walls muffle voices and sounds, and large rooms echo.", () -> s.acoustics = !s.acoustics);
+        slider(x, y, half, s.volume, 0, VoiceSettings.LOUDEST, v -> "Everyone's voices: " + Math.round(v * 100) + "%", v -> s.volume = (float) v);
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose()).bounds(width / 2 - 100, height - 24, 200, 20).build());
         refresh.forEach(Runnable::run);
     }

@@ -19,6 +19,7 @@ import static org.lwjgl.openal.ALC11.alcDestroyContext;
 import static org.lwjgl.openal.ALC11.alcGetInteger;
 import static org.lwjgl.openal.ALC11.alcOpenDevice;
 import static org.lwjgl.openal.EXTDisconnect.ALC_CONNECTED;
+import static org.lwjgl.openal.EXTEfx.*;
 import static org.lwjgl.openal.EXTFloat32.AL_FORMAT_MONO_FLOAT32;
 import static org.lwjgl.openal.EXTFloat32.AL_FORMAT_STEREO_FLOAT32;
 import static org.lwjgl.openal.SOFTDeviceClock.ALC_DEVICE_CLOCK_SOFT;
@@ -45,6 +46,10 @@ final class AlSpeaker implements Speaker {
     /** As last given: position, forward and up. */
     private float[] pose = {0, 0, 0, 0, 0, -1, 0, 1, 0};
     private final List<Source> sources = new ArrayList<>();
+    /** Whether the device can echo; and the room's effect, where it goes in, and the filter that says how much, once one was needed. */
+    private boolean echoes;
+    private int reverb, slot, send;
+    private Room room = Room.NONE;
 
     /**
      * The device called {@code name}, or the system's default for an empty name or one that isn't there, as voice chat
@@ -86,6 +91,7 @@ final class AlSpeaker implements Speaker {
             if (!al.AL_EXT_FLOAT32) throw new IllegalStateException("no float samples in this OpenAL");
             alDistanceModel(type == AudioType.NORMAL ? AL_LINEAR_DISTANCE : AL_NONE);
             check("set up");
+            echoes = caps.ALC_EXT_EFX && alcGetInteger(device, ALC_MAX_AUXILIARY_SENDS) > 0;
             ok = true;
         } finally {
             context = made;
@@ -136,6 +142,43 @@ final class AlSpeaker implements Speaker {
     }
 
     @Override
+    public void room(Room room) {
+        boolean same = Math.abs(room.seconds() - this.room.seconds()) < 0.05 && Math.abs(room.level() - this.room.level()) < 0.01;
+        if (!echoes || same && (room.level() > 0 || this.room.level() == 0)) return;
+        if (slot == 0 && !makeSlot()) return;
+        this.room = room;
+        if (room.level() > 0) { // with none left, what still rings may end as it was
+            alEffectf(reverb, AL_REVERB_DECAY_TIME, Math.clamp(room.seconds(), AL_REVERB_MIN_DECAY_TIME, AL_REVERB_MAX_DECAY_TIME));
+            alAuxiliaryEffectSloti(slot, AL_EFFECTSLOT_EFFECT, reverb);
+        }
+        alAuxiliaryEffectSlotf(slot, AL_EFFECTSLOT_GAIN, room.level());
+        check("set the room");
+    }
+
+    private boolean makeSlot() {
+        alGetError();
+        reverb = alGenEffects();
+        alEffecti(reverb, AL_EFFECT_TYPE, AL_EFFECT_REVERB);
+        alEffectf(reverb, AL_REVERB_GAIN, 1f); // the slot's gain is the level
+        slot = alGenAuxiliaryEffectSlots();
+        send = alGenFilters();
+        alFilteri(send, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+        if (alGetError() == AL_NO_ERROR) return true;
+        AudioModule.LOGGER.info("This sound device has no room echo");
+        letGoOfRoom();
+        echoes = false;
+        return false;
+    }
+
+    private void letGoOfRoom() {
+        if (slot != 0) alDeleteAuxiliaryEffectSlots(slot);
+        if (reverb != 0) alDeleteEffects(reverb);
+        if (send != 0) alDeleteFilters(send);
+        slot = reverb = send = 0;
+        alGetError();
+    }
+
+    @Override
     public Voice open() {
         alGetError();
         int source = alGenSources();
@@ -153,6 +196,7 @@ final class AlSpeaker implements Speaker {
     public void close() {
         try {
             for (Source source : List.copyOf(sources)) source.close();
+            letGoOfRoom();
         } finally {
             release(true);
         }
@@ -164,7 +208,7 @@ final class AlSpeaker implements Speaker {
         private final ArrayDeque<Integer> free = new ArrayDeque<>();
         /** A block of it was played to the end. */
         private boolean played;
-        private float gain = 1f;
+        private float gain = 1f, echo;
         /** Unless {@link AudioType#NORMAL}: what distance leaves of it, and how much of it goes left and right. */
         private float near = 1f;
         private float[] sides = AudioType.even(1, 1);
@@ -242,6 +286,19 @@ final class AlSpeaker implements Speaker {
         }
 
         @Override
+        public void echo(float part) {
+            if (slot == 0 || Math.abs(part - echo) < 0.005 && (part > 0 || echo == 0)) return;
+            echo = part;
+            if (part > 0) {
+                alFilterf(send, AL_LOWPASS_GAIN, Math.min(part, 1));
+                // the part given is all there is to it: OpenAL would add its own idea of distance
+                alSourcei(source, AL_AUXILIARY_SEND_FILTER_GAIN_AUTO, AL_FALSE);
+                alSource3i(source, AL_AUXILIARY_SEND_FILTER, slot, 0, send);
+            } else alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL);
+            check("send to the room");
+        }
+
+        @Override
         public boolean started() {
             return played || alGetSourcei(source, AL_BUFFERS_PROCESSED) > 0 || alGetSourcei(source, AL_SAMPLE_OFFSET) > 0;
         }
@@ -256,6 +313,7 @@ final class AlSpeaker implements Speaker {
             if (!sources.remove(this) && free.size() == 0) return;
             alSourceStop(source);
             alSourcei(source, AL_BUFFER, 0);
+            if (echo > 0) alSource3i(source, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL);
             alDeleteSources(source);
             alDeleteBuffers(buffers);
             free.clear();

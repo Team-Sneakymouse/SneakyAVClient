@@ -21,13 +21,15 @@ class VoicePlayerTest {
     private volatile int free = 1000;
     private volatile float volume = 1, master = 1;
     private volatile double[] entity;
+    private volatile float walls;
+    private volatile Speaker.Room room = Speaker.Room.NONE;
     private final List<Integer> heard = new CopyOnWriteArrayList<>();
     private final List<Float> own = new CopyOnWriteArrayList<>();
 
     private final class Sound implements Speaker.Voice {
         volatile boolean closed, flat;
         volatile int queued, blocks;
-        volatile float gain = 1, peak;
+        volatile float gain = 1, peak, echo;
         volatile double x;
         private long startedAt = -1;
         private int startedBlocks;
@@ -60,6 +62,7 @@ class VoicePlayerTest {
         }
 
         public void gain(float gain) { this.gain = gain; }
+        public void echo(float part) { echo = part; }
         public boolean started() { return startedAt >= 0; }
         public synchronized boolean dry() { return startedAt >= 0 && played() >= queued; }
 
@@ -73,6 +76,8 @@ class VoicePlayerTest {
     private final VoicePlayer player = new VoicePlayer(new VoicePlayer.Surroundings() {
         public float[] ears() { return new float[]{0, 0, 0, 0, 0, 1, 0, 1, 0}; }
         public String device() { return ""; }
+        public float walls(int speaker) { return walls; }
+        public Speaker.Room room() { return room; }
         public AudioType audioType() { return AudioType.NORMAL; }
         public float master() { return master; }
         public float volume(int speaker) { return volume; }
@@ -149,6 +154,30 @@ class VoicePlayerTest {
         assertEquals(14f, own.getFirst());
         await(() -> voices.getFirst().blocks > 15);
         assertEquals(0, voices.getFirst().peak);
+    }
+
+    @Test
+    void wallsMuffleWhatHasAPlaceAndRoomsEcho() throws Exception {
+        short[] frame = new short[960];
+        for (int i = 0; i < frame.length; i++) frame[i] = (short) (3000 * Math.sin(2 * Math.PI * 3000 * i / 48_000));
+        // behind a wall; in the open; an announcement; a phone call
+        for (int i = 0; i < 4; i++) {
+            int n = i;
+            List<VoicePacket.Entry> tone = new ArrayList<>();
+            MicChain chain = new MicChain(m -> tone.add(n == 3 ? VoicePacket.Entry.flat(12, 0, m.seq(), m.opus())
+                    : new VoicePacket.Entry(12, 0, false, false, m.seq(), 10, 0, 0, 5, m.opus())));
+            for (int f = 0; f < 20; f++) chain.frame(frame, true, 0, 0);
+            walls = new float[]{1, 0, VoicePlayer.Surroundings.AS_IT_IS, 2}[i];
+            room = i == 1 ? Speaker.Room.NONE : new Speaker.Room(2, 0.3f);
+            player.session(i + 1);
+            player.heard(i + 1, tone);
+            await(() -> voices.size() > n && voices.get(n).blocks > 12);
+            assertEquals(i == 0 ? 0.25f : 0, voices.get(i).echo, 1e-3, "echo " + i);
+            assertEquals(i < 3, player.placed().containsKey(12), "placed " + i);
+        }
+        assertTrue(voices.get(0).peak < voices.get(1).peak / 5, voices.get(0).peak + " of " + voices.get(1).peak);
+        assertEquals(voices.get(1).peak, voices.get(2).peak, 0.02);
+        assertEquals(voices.get(1).peak, voices.get(3).peak, 0.02);
     }
 
     @Test

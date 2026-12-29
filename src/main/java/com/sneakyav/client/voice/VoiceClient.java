@@ -40,6 +40,7 @@ public final class VoiceClient {
     final VoiceSettings settings;
     final MicTest test = new MicTest();
     private final VoicePlayer player;
+    private final SoundSurroundings surroundings = new SoundSurroundings();
     private final VoicePlayers players = new VoicePlayers(this);
     private final ServerSounds sounds = new ServerSounds(this);
 
@@ -124,8 +125,12 @@ public final class VoiceClient {
         return most;
     }
 
-    /** Every client tick: where the entities are now that sounds come from. */
+    /** Every client tick: where the entities are now that sounds come from, and what is between them and the player. */
     public void tick(Minecraft minecraft) {
+        surroundings.tick(minecraft, settings.acoustics, player.placed(), id -> {
+            Source s = sources.get(id);
+            return s != null && s.slider() != null;
+        });
         if (sources.isEmpty() || minecraft.level == null) return;
         Map<Integer, double[]> now = new HashMap<>();
         for (Source s : sources.values()) {
@@ -192,6 +197,7 @@ public final class VoiceClient {
     }
 
     public void disconnected() {
+        surroundings.clear();
         VoiceLink l = link;
         link = null;
         rules = null;
@@ -439,6 +445,16 @@ public final class VoiceClient {
         public boolean ownVoice(int speaker, short[] pcm, VoiceAddon.Place from) {
             Source s = sources.get(speaker);
             return s != null && s.own() && VoiceAddons.now().ownVoice(s.player(), pcm, from);
+        }
+
+        @Override
+        public float walls(int speaker) {
+            return surroundings.walls(speaker);
+        }
+
+        @Override
+        public Speaker.Room room() {
+            return surroundings.room();
         }
 
         @Override

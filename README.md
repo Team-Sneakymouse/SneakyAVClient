@@ -7,7 +7,7 @@ to open it.
 - See who and what you are hearing right now.
 - Choose your speaker and microphone, or mute them.
 - On servers with SneakyAV: voice chat built in, with background noise removal, a volume for each player,
-  and a microphone test that plays back how you sound.
+  and a microphone test that plays back how you sound. Walls muffle voices, and large halls echo.
 - See whether voice chat's icons are showing or hidden, and switch them.
 - Sing karaoke in time with the music.
 - Songs that play often are saved on your computer, so they only download once.

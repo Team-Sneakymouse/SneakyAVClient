@@ -116,6 +116,45 @@ class AlSpeakerTest {
         assertEquals(0, loudness(render(200)), 1e-4);
     }
 
+    @Test
+    void aLargeRoomRingsOnAndAFieldDoesnt() {
+        engine.disconnected();
+        engine.step(); // the engine let go of its device: this one is for the test alone
+        device = SOFTLoopback.alcLoopbackOpenDeviceSOFT((ByteBuffer) null);
+        try (AlSpeaker speaker = new AlSpeaker(device, AudioType.NORMAL, attributes, EXTThreadLocalContext::alcSetThreadContext)) {
+            double none = after(speaker, Speaker.Room.NONE, 1), small = after(speaker, new Speaker.Room(0.6f, 0.2f), 1);
+            double large = after(speaker, new Speaker.Room(2.5f, 0.35f), 1), far = after(speaker, new Speaker.Room(2.5f, 0.35f), 0.1f);
+            assertEquals(0, none, 1e-6);
+            assertTrue(large > 0.001 && small < large / 3 && far < large / 5 && far > 0, small + " " + large + " " + far);
+            assertEquals(0, after(speaker, Speaker.Room.NONE, 1), 1e-6);
+        }
+    }
+
+    /** How loud it still is 0.3 to 0.6 s after a burst of noise at 0.25. */
+    private double after(AlSpeaker speaker, Speaker.Room room, float echo) {
+        speaker.room(room);
+        try (Speaker.Voice voice = speaker.open()) {
+            voice.at(0, 0, -1, 40);
+            voice.echo(echo);
+            java.util.Random random = new java.util.Random(1);
+            for (int i = 0; i < 5; i++) {
+                float[] block = new float[VoiceTrack.BLOCK];
+                for (int n = 0; n < block.length; n++) block[n] = (random.nextFloat() - 0.5f) / 2;
+                voice.queue(block);
+            }
+            voice.start(Speaker.frame(speaker.nanos()));
+            FloatBuffer part = BufferUtils.createFloatBuffer(4800);
+            double sum = 0;
+            for (int i = 0; i < 7; i++) {
+                SOFTLoopback.alcRenderSamplesSOFT(device, part, 4800);
+                if (i >= 4) for (int n = 0; n < 4800; n++) sum += part.get(n) * part.get(n);
+            }
+            speaker.room(Speaker.Room.NONE);
+            for (int i = 0; i < 40; i++) SOFTLoopback.alcRenderSamplesSOFT(device, part, 4800); // what rings dies away
+            return Math.sqrt(sum / 14_400);
+        }
+    }
+
     /** How fast the ramp climbs, so where in the file it is doesn't matter. */
     private static double loudness(float[] out) {
         double[] steps = new double[out.length - 1];
