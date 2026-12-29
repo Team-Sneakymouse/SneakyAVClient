@@ -2,6 +2,7 @@ package com.sneakyav.client.audio;
 
 import com.sneakyav.client.audio.voice.SvcReflection;
 import com.sneakyav.client.audio.voice.VoiceChat;
+import com.sneakyav.client.relief.FreedMemory;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -119,6 +120,7 @@ public final class AudioModule implements ClientModInitializer {
             HeardSliders.live().save(null); // after the last voice that could add one
             cache.close();
         });
+        ClientTickEvents.END_CLIENT_TICK.register(FreedMemory::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             tickPing();
             GameSurroundings.tick(VOICES_ENGINE);
