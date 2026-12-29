@@ -1,5 +1,6 @@
 package com.sneakyav.client.voice;
 
+import com.sneakyav.client.api.HeldKey;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;

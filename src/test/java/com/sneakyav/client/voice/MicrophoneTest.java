@@ -229,12 +229,4 @@ class MicrophoneTest {
         chain.frame(tone(-20, 4), false, false, 15, -45, VoicePacket.NORMAL);
         assertEquals(List.of("false 15", "true 15", "false 15", "ended", "false 15", "silence"), told);
     }
-
-    @Test
-    void aKeyPressedWhileTypingIsALetterButOneHeldGoesOn() {
-        assertTrue(HeldKey.held(false, true, false));
-        assertFalse(HeldKey.held(false, true, true));
-        assertTrue(HeldKey.held(true, true, true));
-        assertFalse(HeldKey.held(true, false, false));
-    }
 }

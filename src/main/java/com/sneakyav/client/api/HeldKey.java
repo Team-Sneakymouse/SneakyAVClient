@@ -1,4 +1,4 @@
-package com.sneakyav.client.voice;
+package com.sneakyav.client.api;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -17,16 +17,16 @@ import org.lwjgl.sdl.SDLMouse;
  * A key that counts as held for as long as it is, also with an inventory or a menu open, where Minecraft lets go of all keys. One pressed
  * while typing is a letter and doesn't count, but one already held goes on.
  */
-final class HeldKey {
+public final class HeldKey {
     private final KeyMapping key;
     private boolean held;
 
-    HeldKey(KeyMapping key) {
+    public HeldKey(KeyMapping key) {
         this.key = key;
     }
 
     /** Every client tick. */
-    boolean tick(Minecraft client) {
+    public boolean tick(Minecraft client) {
         return held = held(held, down(client), typing(client.gui.screen()));
     }
 
