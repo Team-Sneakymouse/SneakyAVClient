@@ -1,0 +1,7 @@
+{
+	"required": true,
+	"package": "com.sneakyav.client.relief.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["BitmapFontMixin", "CodepointMapMixin", "FontManagerMixin", "FontSheetMixin", "NativeImageMixin"],
+	"injectors": { "defaultRequire": 1 }
+}
