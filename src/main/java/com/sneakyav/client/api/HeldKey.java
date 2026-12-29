@@ -19,7 +19,7 @@ import org.lwjgl.sdl.SDLMouse;
  */
 public final class HeldKey {
     private final KeyMapping key;
-    private boolean held;
+    private boolean held, wasDown;
 
     public HeldKey(KeyMapping key) {
         this.key = key;
@@ -27,11 +27,15 @@ public final class HeldKey {
 
     /** Every client tick. */
     public boolean tick(Minecraft client) {
-        return held = held(held, down(client), typing(client.gui.screen()));
+        boolean down = down(client);
+        held = held(held, wasDown, down, typing(client.gui.screen()));
+        wasDown = down;
+        return held;
     }
 
-    static boolean held(boolean before, boolean down, boolean typing) {
-        return down && (before || !typing);
+    /** A press that began as a letter stays one until the key is let go, also once the chat closed. */
+    static boolean held(boolean before, boolean wasDown, boolean down, boolean typing) {
+        return down && (before || !typing && !wasDown);
     }
 
     private boolean down(Minecraft client) {

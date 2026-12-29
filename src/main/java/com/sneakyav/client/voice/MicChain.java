@@ -143,10 +143,12 @@ final class MicChain {
 
     private void send(short[] frame) {
         try {
-            int n = encoder.encode(frame, 0, VoicePacket.FRAME_SAMPLES, packet, 0, packet.length);
+            boolean other = whose == VoiceAddon.Whose.OTHER;
+            int n = encoder.encode(frame, 0, VoicePacket.FRAME_SAMPLES, packet, 0, packet.length - (other ? 1 : 0)); // room for its mark
             if (n <= 0) return;
             byte[] opus = Arrays.copyOf(packet, n);
-            out.accept(new VoicePacket.Mic(seq++, mode, whose == VoiceAddon.Whose.OTHER ? addon.get().encoded(opus) : opus));
+            if (other) opus = addon.get().encoded(opus);
+            if (opus.length <= VoicePacket.MAX_OPUS) out.accept(new VoicePacket.Mic(seq++, mode, opus));
         } catch (OpusException e) {
             throw new IllegalStateException(e);
         }
