@@ -168,7 +168,7 @@ Loading takes as long as before. The highest point, for a moment while loading, 
 - **Font tables** take what their letters need, not 17 KB per image.
 - **Font textures**: Minecraft gives every font a texture of 256 KB for the box of a missing letter, also when nobody sees
   the font. Fonts share that one, and get their own with their first letter.
-- **Item pictures** are on the graphics card once loaded, so their copies in memory are let go when the loading screen is
+- **Item pictures** are on the graphics card once loaded, so their copies in memory are let go a few seconds after the loading screen is
   gone. If something reads one later, it is decoded from its pack again. Blocks keep theirs, because map mods read them
   while playing.
 - **Item models** (26.3 and later) are kept packed, at about a fifth of their size, and unpacked when first drawn. Places

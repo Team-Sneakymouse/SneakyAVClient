@@ -3,6 +3,9 @@ package com.sneakyav.client.relief;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.system.jemalloc.JEmalloc;
 
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
 /**
  * Gives the computer back what loading the packs has freed. The library Minecraft keeps images with holds on to freed
  * memory for the thread that used it, and the threads that load packs have nothing more to do afterwards.
@@ -10,8 +13,13 @@ import org.lwjgl.system.jemalloc.JEmalloc;
 public final class FreedMemory {
     /** All arenas together: MALLCTL_ARENAS_ALL. */
     private static final String PURGE = "arena.4096.purge";
+    /** Ticks after the loading screen: other mods may still be reading the pictures in the background. */
+    private static final int WAIT = 100;
+    private static final List<Runnable> ALWAYS = new CopyOnWriteArrayList<>();
+
     /** Render thread. */
     private static Runnable release;
+    private static int waited;
 
     private FreedMemory() {
     }
@@ -19,13 +27,20 @@ public final class FreedMemory {
     /** Packs are being loaded; {@code then} frees what is not needed once all mods are done with it. */
     public static void loaded(Runnable then) {
         release = then;
+        waited = 0;
     }
 
-    /** Every tick: once the loading screen is gone. */
+    /** {@code clear} runs after every loading. Any thread. */
+    static void always(Runnable clear) {
+        ALWAYS.add(clear);
+    }
+
+    /** Every tick. */
     public static void tick(Minecraft client) {
-        if (release == null || client.gui.overlay() != null) return;
+        if (release == null || client.gui.overlay() != null || ++waited < WAIT) return;
         release.run();
         release = null;
+        ALWAYS.forEach(Runnable::run);
         Thread.ofPlatform().daemon().name("SneakyAV freed memory").start(() -> {
             try {
                 JEmalloc.je_mallctl(PURGE, null, null, null);

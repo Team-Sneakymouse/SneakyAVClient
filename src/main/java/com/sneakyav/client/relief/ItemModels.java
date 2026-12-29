@@ -29,6 +29,10 @@ public final class ItemModels {
     private static final Map<QuadCollection, Shared> SHARED = new MapMaker().weakKeys().makeMap();
     private static final Interner<List<ItemTintSource>> TINTS = Interners.newWeakInterner();
 
+    static {
+        FreedMemory.always(SHARED::clear); // weak keys alone keep what belonged to them until the map is used again
+    }
+
     /** What is the same wherever a model is used. */
     public record Shared(ItemQuads quads, Supplier<Vector3fc[]> extents, ModelRenderProperties properties) {
     }

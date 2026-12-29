@@ -87,6 +87,12 @@ abstract class NativeImageMixin implements FontSheets.Packed, SpriteImages.Relea
         sneakyavclient$released = false;
     }
 
+    /** To others it's as open as before. */
+    @Inject(method = "isClosed", at = @At("HEAD"), cancellable = true)
+    private void sneakyavclient$open(CallbackInfoReturnable<Boolean> cir) {
+        if (sneakyavclient$released) cir.setReturnValue(false);
+    }
+
     /** Closed for good. */
     @Inject(method = "close", at = @At("HEAD"))
     private void sneakyavclient$closed(CallbackInfo ci) {
