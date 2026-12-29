@@ -12,6 +12,7 @@ to open it.
 - Sing karaoke in time with the music.
 - Songs that play often are saved on your computer, so they only download once.
 - Servers with big resource packs need much less memory, with nothing to set.
+- Still short of graphics memory? Settings, "Item textures: Smaller" halves what item textures take there.
 - On a slow connection, set a maximum video quality so TVs send you a smaller picture from the start.
 
 ## Installing

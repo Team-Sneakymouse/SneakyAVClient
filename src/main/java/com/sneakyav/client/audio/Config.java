@@ -1,5 +1,6 @@
 package com.sneakyav.client.audio;
 
+import com.sneakyav.client.relief.ItemTextures;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -22,7 +23,8 @@ public final class Config {
     public static volatile int karaokeLatencyMs = 160; // voice chat's 100 ms start buffer + our 40 ms lead + about 20 ms of device output
 
     private static final String COMMENT = "SneakyAVClient: karaoke-latency-ms = your audio output latency, used to line vocals up with the track;"
-            + " max-video-lines = the sharpest video screens send you (0 = source, or 1080, 720, 480, 360)";
+            + " max-video-lines = the sharpest video screens send you (0 = source, or 1080, 720, 480, 360);"
+            + " item-textures = full, smaller or smallest, for less graphics memory";
 
     /** Folders searched for songs before downloading them: config/sneakyavclient-music-folders.txt. */
     public static List<Path> musicFolders = List.of();
@@ -75,6 +77,8 @@ public final class Config {
             Properties props = read(file);
             maxVideoLines = readMaxVideoLines(props);
             props.setProperty("max-video-lines", Integer.toString(maxVideoLines));
+            ItemTextures.size = ItemTextures.Size.of(props.getProperty("item-textures", ""));
+            props.setProperty("item-textures", ItemTextures.size.id());
             karaokeLatencyMs = Integer.parseInt(props.getProperty("karaoke-latency-ms", "160").trim());
             props.setProperty("karaoke-latency-ms", Integer.toString(karaokeLatencyMs));
             store(file, props);
@@ -151,6 +155,22 @@ public final class Config {
             AudioModule.LOGGER.warn("Could not save the video quality: {}", e.toString());
         }
         VideoLimit.send();
+    }
+
+    /** Sets and saves the size of item textures; {@link ItemTextures#apply} puts it in effect. */
+    static void itemTextures(ItemTextures.Size size) {
+        ItemTextures.size = size;
+        try {
+            storeItemTextures(propertiesFile(), size);
+        } catch (IOException e) {
+            AudioModule.LOGGER.warn("Could not save the item texture size: {}", e.toString());
+        }
+    }
+
+    static void storeItemTextures(Path file, ItemTextures.Size size) throws IOException {
+        Properties props = read(file);
+        props.setProperty("item-textures", size.id());
+        store(file, props);
     }
 
     static void storeMaxVideoLines(Path file, int lines) throws IOException {

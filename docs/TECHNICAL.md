@@ -175,6 +175,20 @@ Loading takes as long as before. The highest point, for a moment while loading, 
   that name the same model share it. Unpacked ones go again when Java runs short of memory.
 - **Freed memory** goes back to the computer once the loading screen is gone. Minecraft's memory library would keep it.
 
+**Item textures** (Settings, off unless the player picks it) is for computers short of graphics memory. Minecraft puts all
+item textures on one sheet whose sizes are powers of two, and keeps every frame of moving ones beside it. The setting halves
+textures until the sheet is small enough:
+
+| | Memory | Sheet | Halved, of 14,470 |
+|---|---|---|---|
+| Full | 5.6 GB | 16384×16384, 1 GB | none |
+| Smaller | 4.6 GB | 16384×8192, 512 MB | 4,193 |
+| Smallest | 3.8 GB | 8192×8192, 256 MB | 6,265 |
+
+Those that suffer least come first, judged by their worst spots (`Halves.damage`): letters a pixel thick are lost when
+halved, large lettering isn't. No texture is halved twice, and none of 32×32 or less at all. So Smaller leaves small text alone, and
+with Smallest some of it gets rough. A pack with a small sheet isn't changed. The packs load again when the menu closes.
+
 To compare: `-Dsneakyav.fonts=vanilla`, `-Dsneakyav.sprites=vanilla` and `-Dsneakyav.models=vanilla` in the launcher's Java arguments switch
 these off.
 

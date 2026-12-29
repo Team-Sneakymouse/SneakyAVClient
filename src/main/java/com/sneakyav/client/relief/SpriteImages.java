@@ -5,7 +5,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
 
 /**
  * Item pictures only until they are on the graphics card. Minecraft keeps the decoded image of every sprite for as long
@@ -19,12 +18,15 @@ public final class SpriteImages {
 
     @FunctionalInterface
     public interface Origin {
-        InputStream open() throws IOException;
+        NativeImage read() throws IOException;
     }
 
     /** A {@link NativeImage} that can be read again. */
     public interface Releasable {
         void sneakyavclient$origin(Origin origin);
+
+        /** Null if it can't be. */
+        Origin sneakyavclient$origin();
 
         /** Frees the pixels until somebody asks for them, if they can be read again. */
         void sneakyavclient$release();
@@ -35,8 +37,8 @@ public final class SpriteImages {
 
     /** What {@code origin} holds, for an image of this size; a clear one if it can't be read or has changed. */
     public static NativeImage read(Origin origin, NativeImage.Format format, int width, int height) {
-        try (InputStream in = origin.open()) {
-            NativeImage image = NativeImage.read(in);
+        try {
+            NativeImage image = origin.read();
             if (image.format() == format && image.getWidth() == width && image.getHeight() == height) return image;
             image.close();
             LOG.warn("An item picture is another one than before");

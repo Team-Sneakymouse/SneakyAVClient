@@ -58,6 +58,11 @@ abstract class NativeImageMixin implements FontSheets.Packed, SpriteImages.Relea
     }
 
     @Override
+    public SpriteImages.Origin sneakyavclient$origin() {
+        return sneakyavclient$origin;
+    }
+
+    @Override
     public synchronized void sneakyavclient$release() {
         if (sneakyavclient$origin == null || pixels == 0) return;
         close();

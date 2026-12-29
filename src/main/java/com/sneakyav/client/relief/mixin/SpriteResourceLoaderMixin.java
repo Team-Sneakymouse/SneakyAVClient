@@ -18,7 +18,11 @@ interface SpriteResourceLoaderMixin {
     @WrapOperation(method = "lambda$create$0", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/platform/NativeImage;read(Ljava/io/InputStream;)Lcom/mojang/blaze3d/platform/NativeImage;"))
     private static NativeImage sneakyavclient$read(InputStream in, Operation<NativeImage> read, @Local(argsOnly = true) Resource resource) {
         NativeImage image = read.call(in);
-        if (SpriteImages.ON) ((SpriteImages.Releasable) (Object) image).sneakyavclient$origin(resource::open);
+        if (SpriteImages.ON) ((SpriteImages.Releasable) (Object) image).sneakyavclient$origin(() -> {
+            try (InputStream again = resource.open()) {
+                return NativeImage.read(again);
+            }
+        });
         return image;
     }
 }

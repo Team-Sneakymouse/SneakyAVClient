@@ -1,5 +1,6 @@
 package com.sneakyav.client.audio;
 
+import com.sneakyav.client.relief.ItemTextures;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -43,9 +44,13 @@ class VideoLimitTest {
         Path file = dir.resolve("sneakyavclient.properties");
         Files.writeString(file, "karaoke-latency-ms=200\n");
         Config.storeMaxVideoLines(file, 480);
+        Config.storeItemTextures(file, ItemTextures.Size.SMALLEST);
         String saved = Files.readString(file);
         assertTrue(saved.contains("karaoke-latency-ms=200"), saved);
         assertTrue(saved.contains("max-video-lines=480"), saved);
+        assertTrue(saved.contains("item-textures=smallest"), saved);
+        assertEquals(ItemTextures.Size.SMALLEST, ItemTextures.Size.of("smallest"));
+        assertEquals(ItemTextures.Size.FULL, ItemTextures.Size.of("tiny"));
     }
 
     @Test

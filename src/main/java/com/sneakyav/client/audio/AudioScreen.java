@@ -2,6 +2,7 @@ package com.sneakyav.client.audio;
 
 import com.sneakyav.client.audio.voice.PlayerVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
+import com.sneakyav.client.relief.ItemTextures;
 import com.sneakyav.client.voice.VoiceClient;
 import com.sneakyav.client.voice.VoiceScreen;
 import net.minecraft.client.Minecraft;
@@ -165,6 +166,10 @@ final class AudioScreen extends Screen {
         return "Maximum video quality: " + VideoLimit.label(Config.maxVideoLines);
     }
 
+    private static String texturesLabel() {
+        return "Item textures: " + ItemTextures.size.label();
+    }
+
     private static Button button(String label, Runnable press) {
         return Button.builder(Component.literal(label), b -> press.run()).build();
     }
@@ -259,6 +264,12 @@ final class AudioScreen extends Screen {
         }).tooltip(Tooltip.create(Component.literal(
                 "The sharpest video screens send you. Lower it if TVs stutter on your connection. Very large screens can't go below a quarter of their size."))).build();
         wide(rows, quality);
+        Button textures = Button.builder(Component.literal(texturesLabel()), b -> {
+            Config.itemTextures(ItemTextures.size.next());
+            b.setMessage(Component.literal(texturesLabel()));
+        }).tooltip(Tooltip.create(Component.literal(
+                "For computers short of graphics memory. Many item textures lose half their detail. With Smallest, some small text on items and menus gets hard to read. The packs load again when you close this menu."))).build();
+        wide(rows, textures);
     }
 
     /** A button for one of voice chat's screens. */
@@ -594,6 +605,7 @@ final class AudioScreen extends Screen {
         released();
         Meters.watched = false;
         Config.saveKaraokeLatency();
+        ItemTextures.apply();
         super.removed();
     }
 }
