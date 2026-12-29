@@ -119,10 +119,10 @@ class MixerModelTest {
         volumes.setGroup("music", 0.5);
         volumes.setShare("music_brickton", 0.5);
         assertEquals(0.25, volumes.volume("music", "music_brickton"));
-        // Never over Simple Voice Chat's highest volume
-        volumes.setGroup("music", 3);
+        // Never over the highest volume
+        volumes.setGroup("music", 1.5);
         volumes.setShare("music_brickton", 2);
-        assertEquals(4, volumes.volume("music", "music_brickton"));
+        assertEquals(2, volumes.volume("music", "music_brickton"));
     }
 
     @Test
@@ -159,8 +159,8 @@ class MixerModelTest {
         // Past what a share can give, it lands on the most it can
         GroupVolumes quiet = new GroupVolumes(Map.of("music", 0.5), Map.of("music_brickton", 1.0));
         assertNull(quiet.sync("music", "music_brickton", 0.5, false));
-        assertEquals(2.0, quiet.sync("music", "music_brickton", 4.0, true), 1e-9);
-        assertEquals(4, quiet.share("music_brickton"));
+        assertEquals(1.0, quiet.sync("music", "music_brickton", 4.0, true), 1e-9);
+        assertEquals(2, quiet.share("music_brickton"));
     }
 
     @Test
@@ -185,8 +185,8 @@ class MixerModelTest {
     @Test
     void aNewSlidersShareIsNeverOverTheHighestVolume() {
         GroupVolumes volumes = new GroupVolumes(Map.of("music", 0.1), Map.of());
-        assertEquals(0.4, volumes.sync("music", "music_brickton", 1.0), 1e-9);
-        assertEquals(4, volumes.share("music_brickton"));
+        assertEquals(0.2, volumes.sync("music", "music_brickton", 1.0), 1e-9);
+        assertEquals(2, volumes.share("music_brickton"));
     }
 
     @Test
@@ -214,10 +214,10 @@ class MixerModelTest {
         assertEquals(1, volumes.group("music"));
         assertEquals(1, volumes.group("env"));
         assertEquals(1, volumes.group("vehicle"));
-        assertEquals(4, volumes.group("paladin"));
+        assertEquals(2, volumes.group("paladin"));
         assertFalse(volumes.knows("music_brickton"));
         assertEquals(0.3, volumes.share("birds"));
-        assertEquals(Map.of("paladin", 4.0), volumes.groups());
+        assertEquals(Map.of("paladin", 2.0), volumes.groups());
         assertEquals(1, new GroupVolumes(null, null).group("music"));
     }
 

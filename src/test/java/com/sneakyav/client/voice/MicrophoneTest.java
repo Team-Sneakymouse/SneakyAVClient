@@ -155,7 +155,7 @@ class MicrophoneTest {
         assertTrue(b.pushToTalk);
         assertEquals(a.servers, b.servers);
         assertEquals(6, b.micVolume);
-        assertEquals(VoiceSettings.LOUDEST_PLAYER, b.volumeOf(loud));
+        assertEquals(VoiceSettings.LOUDEST, b.volumeOf(loud));
         assertEquals(1, b.volumeOf(normal));
         assertFalse(b.suppressNoise);
         java.nio.file.Files.writeString(dir.resolve("config/v.properties"), "microphone-volume-db=900\nthreshold-db=x\nvoices-volume=NaN\nplayer-volume.x=2\nplayer-volume." + loud + "=NaN\n");
@@ -166,5 +166,8 @@ class MicrophoneTest {
         assertEquals(1, c.volume);
         assertEquals(1, c.volumeOf(loud));
         assertTrue(c.suppressNoise);
+        java.nio.file.Files.writeString(dir.resolve("config/v.properties"), "player-volume." + loud + "=3.5\n");
+        c.load();
+        assertEquals(2, c.volumeOf(loud), "from when it went to 400%");
     }
 }

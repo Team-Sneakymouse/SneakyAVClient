@@ -8,6 +8,7 @@ import com.sneakyav.protocol.VoiceMessage;
 import com.sneakyav.protocol.VoicePacket;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.sounds.SoundSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -69,6 +70,11 @@ public final class VoiceClient {
     /** Whether this server has our voice chat and we are on it. */
     public boolean connected() {
         return link != null;
+    }
+
+    /** Minecraft's Master Volume, 0 to 1. Voices follow it, but none of its other sliders. Any thread. */
+    static float master() {
+        return Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.MASTER);
     }
 
     /** The other players and their volumes, for the audio menu. */
@@ -324,6 +330,11 @@ public final class VoiceClient {
         @Override
         public AudioType audioType() {
             return AudioType.NORMAL;
+        }
+
+        @Override
+        public float master() {
+            return VoiceClient.master();
         }
 
         @Override

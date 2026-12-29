@@ -1,5 +1,6 @@
 package com.sneakyav.client.voice;
 
+import com.sneakyav.client.audio.GroupVolumes;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
@@ -16,7 +17,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** The player's voice settings, in config/sneakyavclient-voice.properties. Read by every thread, changed by the client's. */
 final class VoiceSettings {
-    static final float QUIETEST_MIC = -12, LOUDEST_MIC = 24, LEAST_THRESHOLD = -70, MOST_THRESHOLD = -15, LOUDEST_PLAYER = 4;
+    static final float QUIETEST_MIC = -12, LOUDEST_MIC = 24, LEAST_THRESHOLD = -70, MOST_THRESHOLD = -15;
+    /** The highest volume of a voice, and of everyone's. */
+    static final float LOUDEST = (float) GroupVolumes.MAX;
     private static final String PLAYER = "player-volume.";
 
     /** The microphone's name, empty = the system's default. */
@@ -27,11 +30,11 @@ final class VoiceSettings {
     volatile float threshold = -45;
     /** The microphone turned up or down, in dB. */
     volatile float micVolume;
-    /** Everyone's voices, 0 to 2. */
+    /** Everyone's voices, 0 to {@link #LOUDEST}. */
     volatile float volume = 1;
     /** Take noise out of the microphone's sound. */
     volatile boolean suppressNoise = true;
-    /** The voices of single players, 0 to {@link #LOUDEST_PLAYER}; those not in it are at 1. */
+    /** The voices of single players, 0 to {@link #LOUDEST}; those not in it are at 1. */
     private final Map<UUID, Float> players = new ConcurrentHashMap<>();
     volatile boolean muted;
     /** Servers, as host:port, where the player turned the microphone on. It stays closed on any other. */
@@ -57,12 +60,12 @@ final class VoiceSettings {
         pushToTalk = Boolean.parseBoolean(p.getProperty("push-to-talk"));
         threshold = number(p, "threshold-db", threshold, LEAST_THRESHOLD, MOST_THRESHOLD);
         micVolume = number(p, "microphone-volume-db", micVolume, QUIETEST_MIC, LOUDEST_MIC);
-        volume = number(p, "voices-volume", volume, 0, 2);
+        volume = number(p, "voices-volume", volume, 0, LOUDEST);
         suppressNoise = Boolean.parseBoolean(p.getProperty("suppress-noise", "true"));
         for (String key : p.stringPropertyNames()) {
             if (!key.startsWith(PLAYER)) continue;
             try {
-                volumeOf(UUID.fromString(key.substring(PLAYER.length())), number(p, key, 1, 0, LOUDEST_PLAYER));
+                volumeOf(UUID.fromString(key.substring(PLAYER.length())), number(p, key, 1, 0, Float.MAX_VALUE));
             } catch (IllegalArgumentException e) {
                 // not a player
             }
@@ -78,7 +81,7 @@ final class VoiceSettings {
 
     void volumeOf(UUID player, float volume) {
         if (volume == 1 || !(volume >= 0)) players.remove(player);
-        else players.put(player, Math.min(volume, LOUDEST_PLAYER));
+        else players.put(player, Math.min(volume, LOUDEST));
     }
 
     private static float number(Properties p, String key, float otherwise, float least, float most) {

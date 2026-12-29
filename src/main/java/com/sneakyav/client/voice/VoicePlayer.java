@@ -27,6 +27,9 @@ final class VoicePlayer implements AutoCloseable {
 
         AudioType audioType();
 
+        /** Minecraft's Master Volume, 0 to 1. It is over everything played here. */
+        float master();
+
         /** How loud a speaker is played, by their number: 1 = as they are, more is louder. */
         float volume(int speaker);
 
@@ -139,7 +142,7 @@ final class VoicePlayer implements AutoCloseable {
         }
 
         void fill(long now) {
-            float volume = game.volume(id);
+            float volume = game.master() * game.volume(id); // together, so what Master takes off isn't cut off first
             out.voice.gain(Math.min(1, volume)); // the device plays nothing louder than it is
             while (out.wants()) {
                 JitterBuffer.Next next = jitter.next(now);
@@ -290,6 +293,7 @@ final class VoicePlayer implements AutoCloseable {
             }
             o.out = new Out(v);
         }
+        o.out.voice.gain(game.master());
         while (!o.left.isEmpty() && o.out.wants()) o.out.queue(o.left.poll(), speaker);
         if (!o.left.isEmpty() || !o.out.dry()) return;
         o.out.voice.close();

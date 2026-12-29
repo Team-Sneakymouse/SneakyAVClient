@@ -28,7 +28,8 @@ saved, and is gone after it played. While the test runs, the player isn't sent e
 - `MicInput` the microphone through OpenAL, `Denoiser` takes the noise out, `MicChain` volume, voice activation or key, and Opus (Concentus, pure Java, 32 kbit/s).
 - `VoiceLink` the encrypted connection: UDP, and the game connection while UDP doesn't get through.
 - `JitterBuffer` puts packets in order, waits as briefly as the connection allows, and fills in lost ones.
-- `VoicePlayer` plays everyone from where they stand, on its own thread and sound context.
+- `VoicePlayer` plays everyone from where they stand, on its own thread and sound context. How loud: Minecraft's Master Volume
+  times "Everyone's voices" times the player's own volume, the last two 0 to 200%. The microphone test follows Master too.
 - `VoiceClient` ties them together. `VoiceScreen`, `VoiceKeys` and `VoiceIcon` are what the player sees.
 
 - `VoicePlayers` gives the audio menu's Players tab everyone's volume and level (`PlayerVolumes`, which Simple Voice Chat

@@ -35,7 +35,8 @@ public final class VoiceScreen extends Screen {
         VoiceSettings s = voice.settings;
         int w = Math.min(width - 30, 310), x = (width - w) / 2, half = (w - 4) / 2, y = Math.max(6, height / 2 - 112);
 
-        line(x, y, w, () -> "Voice chat: " + voice.connection());
+        line(x, y, w, () -> "Voice chat: " + voice.connection()
+                + (VoiceClient.master() > 0 ? "" : ", but Master Volume is off"));
         y += 14;
         button(x, y, half, () -> "Your microphone: " + (voice.microphoneOn() ? "on" : voice.newHere() ? "off here" : "muted"), null, () -> voice.microphoneOn(!voice.microphoneOn()));
         button(x + half + 4, y, half, () -> "Voices: " + (s.deafened ? "muted" : "on"), null, () -> voice.deafened(!s.deafened));
@@ -72,7 +73,7 @@ public final class VoiceScreen extends Screen {
         line(x, y, w, () -> voice.noMicrophone ? "No microphone found. Does the launcher have permission to use it?"
                 : voice.test.verdict() == null ? "" : voice.test.verdict().text);
         y += 14;
-        slider(x, y, w, s.volume, 0, 2, v -> "Everyone's voices: " + Math.round(v * 100) + "%", v -> s.volume = (float) v);
+        slider(x, y, w, s.volume, 0, VoiceSettings.LOUDEST, v -> "Everyone's voices: " + Math.round(v * 100) + "%", v -> s.volume = (float) v);
         addRenderableWidget(Button.builder(Component.literal("Done"), b -> onClose()).bounds(width / 2 - 100, height - 24, 200, 20).build());
         refresh.forEach(Runnable::run);
     }

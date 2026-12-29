@@ -13,8 +13,8 @@ import java.util.Set;
  */
 public final class GroupVolumes {
 
-    /** Simple Voice Chat's highest volume, and the highest group volume and share: 4 is +300%. */
-    public static final double MAX = 4.0;
+    /** The highest a volume, a group's volume or a share is set to: 200%. Simple Voice Chat's own screen goes to 400%. */
+    public static final double MAX = 2.0;
 
     private final Map<String, Double> groups = new HashMap<>();
     private final Map<String, Double> shares = new HashMap<>();
@@ -108,6 +108,11 @@ public final class GroupVolumes {
      */
     static double valid(double volume) {
         return Double.isFinite(volume) ? Math.clamp(volume, 0, MAX) : 1.0;
+    }
+
+    /** A volume of Simple Voice Chat's as it plays it, so also above {@link #MAX}. Not finite is 100%. */
+    static double played(double volume) {
+        return Double.isFinite(volume) ? Math.max(0, volume) : 1.0;
     }
 
     /** True once after {@link #sync} changed anything worth writing to disk. */

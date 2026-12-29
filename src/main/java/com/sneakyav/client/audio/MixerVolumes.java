@@ -119,7 +119,7 @@ final class MixerVolumes {
             case Header header -> volumes().group(header.mix());
             case Entry entry when entry.player() != null -> playerVolume(PlayerVolumes.current(), entry);
             case Entry entry when entry.mix() != null -> volumes().share(entry.sound());
-            case Entry entry -> GroupVolumes.valid(VoiceChat.get().categoryVolume(entry.sound()));
+            case Entry entry -> GroupVolumes.played(VoiceChat.get().categoryVolume(entry.sound()));
         };
     }
 
@@ -130,7 +130,7 @@ final class MixerVolumes {
 
     /** Voice chat may have gone since the menu was drawn. */
     private static double playerVolume(PlayerVolumes voice, Entry entry) {
-        return voice == null ? 1 : GroupVolumes.valid(voice.playerVolume(entry.player()));
+        return voice == null ? 1 : GroupVolumes.played(voice.playerVolume(entry.player()));
     }
 
     /** Takes effect at once; {@link #save} keeps it. */
