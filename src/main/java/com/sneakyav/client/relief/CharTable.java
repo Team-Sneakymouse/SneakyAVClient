@@ -1,7 +1,5 @@
 package com.sneakyav.client.relief;
 
-import java.util.Arrays;
-
 /**
  * Something for each character, in blocks of 256, with room only from the first block that holds something to the last.
  * Minecraft's own table has room for all 4352 blocks of Unicode in every image of a font (17 KB), and most hold a few
@@ -13,35 +11,39 @@ public final class CharTable {
         void accept(int character, Object value);
     }
 
-    private static final Object[][] NONE = new Object[0][];
-    private int first;
-    private Object[][] blocks = NONE;
+    /** The blocks from number {@code first} on. Changed as one, so whoever reads meanwhile sees the old or the new. */
+    private record Blocks(int first, Object[][] of) {
+        Object[] get(int index) {
+            int at = index - first;
+            return at >= 0 && at < of.length ? of[at] : null;
+        }
+    }
+
+    private static final Blocks NONE = new Blocks(0, new Object[0][]);
+    private volatile Blocks blocks = NONE;
 
     public Object get(int character) {
-        int at = (character >> 8) - first;
-        Object[] block = at >= 0 && at < blocks.length ? blocks[at] : null;
+        Object[] block = blocks.get(character >> 8);
         return block == null ? null : block[character & 255];
     }
 
     /** Returns what was there. */
     public Object put(int character, Object value) {
         int index = character >> 8;
-        if (blocks.length == 0) {
-            first = index;
-            blocks = new Object[1][];
-        } else if (index < first) {
-            Object[][] wider = new Object[first + blocks.length - index][];
-            System.arraycopy(blocks, 0, wider, first - index, blocks.length);
-            blocks = wider;
-            first = index;
-        } else if (index >= first + blocks.length) {
-            blocks = Arrays.copyOf(blocks, index - first + 1);
-        }
-        Object[] block = blocks[index - first];
-        if (block == null) block = blocks[index - first] = new Object[256];
+        Object[] block = blocks.get(index);
+        if (block == null) blocks = with(blocks, index, block = new Object[256]);
         Object before = block[character & 255];
         block[character & 255] = value;
         return before;
+    }
+
+    private static Blocks with(Blocks old, int index, Object[] block) {
+        if (old == NONE) return new Blocks(index, new Object[][] {block});
+        int first = Math.min(old.first, index), end = Math.max(old.first + old.of.length, index + 1);
+        Object[][] wider = new Object[end - first][];
+        System.arraycopy(old.of, 0, wider, old.first - first, old.of.length);
+        wider[index - first] = block;
+        return new Blocks(first, wider);
     }
 
     public void clear() {
@@ -50,14 +52,15 @@ public final class CharTable {
 
     /** In order of the characters. */
     public void forEach(Each each) {
-        for (int i = 0; i < blocks.length; i++) {
-            if (blocks[i] == null) continue;
-            for (int j = 0; j < 256; j++) if (blocks[i][j] != null) each.accept(first + i << 8 | j, blocks[i][j]);
+        Blocks now = blocks;
+        for (int i = 0; i < now.of.length; i++) {
+            if (now.of[i] == null) continue;
+            for (int j = 0; j < 256; j++) if (now.of[i][j] != null) each.accept(now.first + i << 8 | j, now.of[i][j]);
         }
     }
 
     /** How many blocks there is room for. */
     int width() {
-        return blocks.length;
+        return blocks.of.length;
     }
 }
