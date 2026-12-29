@@ -8,7 +8,6 @@ import com.sneakyav.protocol.VoiceMessage;
 import com.sneakyav.protocol.VoicePacket;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.sounds.SoundSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -44,6 +43,8 @@ public final class VoiceClient {
     /** Nothing is sent for this long after a microphone test, while its last sound fades from the speakers. */
     private static final long AFTER_TEST = 300_000_000L;
 
+    /** Minecraft's Master Volume, 0 to 1, as of the last tick. Voices follow it, but none of its other sliders. */
+    volatile float master = 1;
     /** Keys held now. */
     volatile boolean talkKey, whisperKey, shoutKey;
     /** The microphone's settings are on screen: it is on for its level, but nothing of it is sent for that. */
@@ -70,11 +71,6 @@ public final class VoiceClient {
     /** Whether this server has our voice chat and we are on it. */
     public boolean connected() {
         return link != null;
-    }
-
-    /** Minecraft's Master Volume, 0 to 1. Voices follow it, but none of its other sliders. Any thread. */
-    static float master() {
-        return Minecraft.getInstance().options.getSoundSourceVolume(SoundSource.MASTER);
     }
 
     /** The other players and their volumes, for the audio menu. */
@@ -334,7 +330,7 @@ public final class VoiceClient {
 
         @Override
         public float master() {
-            return VoiceClient.master();
+            return master;
         }
 
         @Override

@@ -36,7 +36,7 @@ public final class VoiceScreen extends Screen {
         int w = Math.min(width - 30, 310), x = (width - w) / 2, half = (w - 4) / 2, y = Math.max(6, height / 2 - 112);
 
         line(x, y, w, () -> "Voice chat: " + voice.connection()
-                + (VoiceClient.master() > 0 ? "" : ", but Master Volume is off"));
+                + (voice.master > 0 ? "" : ", but Master Volume is off"));
         y += 14;
         button(x, y, half, () -> "Your microphone: " + (voice.microphoneOn() ? "on" : voice.newHere() ? "off here" : "muted"), null, () -> voice.microphoneOn(!voice.microphoneOn()));
         button(x + half + 4, y, half, () -> "Voices: " + (s.deafened ? "muted" : "on"), null, () -> voice.deafened(!s.deafened));

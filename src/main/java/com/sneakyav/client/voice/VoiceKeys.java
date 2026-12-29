@@ -7,8 +7,9 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundSource;
 
-/** Voice chat's keys, none set at first: talk, whisper and shout while held, and mute. */
+/** Voice chat's keys, none set at first: talk, whisper and shout while held, and mute. Its tick also keeps up with Master Volume. */
 public final class VoiceKeys {
     private VoiceKeys() { }
 
@@ -17,6 +18,7 @@ public final class VoiceKeys {
         KeyMapping talk = key("push_to_talk", category), whisper = key("whisper", category), shout = key("shout", category), mute = key("mute", category);
         VoiceClient voice = VoiceClient.get();
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            voice.master = client.options.getSoundSourceVolume(SoundSource.MASTER);
             voice.talkKey = talk.isDown();
             voice.whisperKey = whisper.isDown();
             voice.shoutKey = shout.isDown();
