@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -87,5 +88,13 @@ class MixerVolumesTest {
                 });
         MixerVolumes.setPlayer(voice, (MixerModel.Entry) rows.getFirst(), 0.5);
         assertEquals(List.of(id, "steve", 0.5), given);
+    }
+
+    @Test
+    void aServerCantFillTheSettingsWithSliders() {
+        GroupVolumes volumes = new GroupVolumes(null, null);
+        for (int i = 0; i < GroupVolumes.MOST + 500; i++) volumes.sync("g", "slider" + i, 0.5);
+        assertEquals(GroupVolumes.MOST, volumes.shares().size());
+        assertNull(volumes.sync("g", "one_more", 0.5), "left as it is");
     }
 }

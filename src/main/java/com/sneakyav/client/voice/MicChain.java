@@ -15,11 +15,34 @@ final class MicChain {
     static final int HANG_FRAMES = 15;
     static final int BITRATE = 32_000;
 
+    /** Whether the player talks: a key held, or loud enough and a little after. */
+    static final class Gate {
+        private int hang;
+
+        /** {@code key} and {@code threshold} as for {@link MicChain#frame}. */
+        boolean open(short[] frame, Boolean key, float threshold) {
+            if (key != null) {
+                hang = 0;
+                return key;
+            }
+            if (Level.of(frame) >= threshold) {
+                hang = HANG_FRAMES;
+                return true;
+            }
+            return hang > 0 && hang-- > 0;
+        }
+
+        void close() {
+            hang = 0;
+        }
+    }
+
+    private final Gate gate = new Gate();
     private final OpusEncoder encoder;
     private final Consumer<VoicePacket.Mic> out;
     private final byte[] packet = new byte[VoicePacket.MAX_OPUS];
     private short[] before;
-    private int seq, hang;
+    private int seq;
     private boolean talking;
     private int mode;
 
@@ -59,8 +82,7 @@ final class MicChain {
      * @param threshold how loud, in dB, counts as talking when it's by voice
      */
     void frame(short[] frame, Boolean key, float threshold, int mode) {
-        if (key == null ? Level.of(frame) >= threshold : key) hang = key == null ? HANG_FRAMES : 0;
-        else if (key != null || hang-- <= 0) {
+        if (!gate.open(frame, key, threshold)) {
             silence();
             before = frame.clone();
             return;
@@ -78,7 +100,7 @@ final class MicChain {
 
     /** Ends the talk, if there is one. */
     void silence() {
-        hang = 0;
+        gate.close();
         before = null;
         if (!talking) return;
         talking = false;

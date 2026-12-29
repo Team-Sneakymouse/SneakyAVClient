@@ -149,10 +149,10 @@ public sealed interface VoiceMessage {
             case SLIDERS -> {
                 int n = AvProtocol.count(in, AvProtocol.MAX_LIST, 6);
                 List<Slider> sliders = new ArrayList<>(n);
-                for (int i = 0; i < n; i++) sliders.add(new Slider(AvProtocol.readUTF(in), AvProtocol.readUTF(in), AvProtocol.readUTF(in)));
+                for (int i = 0; i < n; i++) sliders.add(new Slider(slider(in), AvProtocol.readUTF(in), AvProtocol.readUTF(in)));
                 yield new Sliders(List.copyOf(sliders));
             }
-            case SOUND -> new Sound(in.readUnsignedShort(), AvProtocol.readUTF(in), in.readInt());
+            case SOUND -> new Sound(in.readUnsignedShort(), slider(in), in.readInt());
             case STATE -> new State(in.readUnsignedByte());
             case FRAME -> new Frame(AvProtocol.readBytes(in, VoicePacket.MAX_BYTES));
             default -> null;
@@ -165,6 +165,13 @@ public sealed interface VoiceMessage {
         byte[] b = new byte[n];
         in.readFully(b);
         return b;
+    }
+
+    /** A slider's id, as the mod keeps one per sound and in its settings: {@code [a-z_]{1,16}}. */
+    private static String slider(DataInputStream in) throws IOException {
+        String id = AvProtocol.readUTF(in);
+        if (id.isEmpty() || id.length() > 16 || !id.chars().allMatch(c -> c >= 'a' && c <= 'z' || c == '_')) throw new IOException("slider id of " + id.length());
+        return id;
     }
 
     private static float range(DataInputStream in) throws IOException {

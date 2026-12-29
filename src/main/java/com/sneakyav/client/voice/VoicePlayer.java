@@ -170,8 +170,9 @@ final class VoicePlayer implements AutoCloseable {
 
         void add(VoicePacket.Entry e, long now) {
             usedAt = now;
-            from = e;
             jitter.add(e.seq(), e.opus(), now);
+            if (e.opus().length == 0) return; // an end says nothing of where the frames still waiting come from
+            from = e;
             if (e.flat()) out.voice.flat();
             else {
                 double[] on = e.onEntity() ? game.entity(id) : null;

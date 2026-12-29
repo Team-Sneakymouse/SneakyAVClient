@@ -46,6 +46,10 @@ class VoiceProtocolTest {
             assertThrows(IOException.class, () -> VoiceMessage.decode(Arrays.copyOf(bytes, bytes.length + 1)), m::toString);
         }
         assertNull(VoiceMessage.decode(new byte[]{99}));
+        for (String id : List.of("", "Music", "music.1", "a".repeat(17))) {
+            assertThrows(IOException.class, () -> VoiceMessage.decode(new VoiceMessage.Sound(1, id, -1).encode()), id);
+            assertThrows(IOException.class, () -> VoiceMessage.decode(new VoiceMessage.Sliders(List.of(new VoiceMessage.Slider(id, "", ""))).encode()), id);
+        }
         assertThrows(IOException.class, () -> VoiceMessage.decode(new VoiceMessage.Rules(0, Float.NaN, 1, 1).encode()));
     }
 

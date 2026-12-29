@@ -274,6 +274,7 @@ public final class VoiceClient {
         MicInput input = null;
         Denoiser denoiser = null;
         boolean sendable = false;
+        MicChain.Gate sings = new MicChain.Gate();
         String name = null;
         short[] frame = new short[VoicePacket.FRAME_SAMPLES];
         VoiceLink[] to = {null}; // the session this talk belongs to
@@ -321,14 +322,12 @@ public final class VoiceClient {
                     continue;
                 }
                 // so it does to what was said while muted or in a test: the first frame that is sent starts afresh
-                boolean mayBeSent = System.nanoTime() - testedAt > AFTER_TEST && maySend(now);
+                boolean afterTest = System.nanoTime() - testedAt > AFTER_TEST;
+                boolean mayBeSent = afterTest && maySend(now);
                 if (!settings.suppressNoise || mayBeSent && !sendable) denoiser = null;
                 sendable = mayBeSent;
-                if (singing) { // before the noise is taken out, which would take some of the singing with it
-                    short[] sung = frame.clone();
-                    MicChain.amplify(sung, settings.micVolume);
-                    if (maySing(now)) Karaoke.onMicFrame(sung);
-                }
+                // before the noise is taken out, which would take some of the singing with it
+                short[] sung = singing && afterTest ? frame.clone() : null;
                 if (settings.suppressNoise) {
                     if (denoiser == null) denoiser = new Denoiser();
                     denoiser.clean(frame);
@@ -337,12 +336,21 @@ public final class VoiceClient {
                 level = Level.of(frame);
                 List<short[]> recorded = test.record(frame);
                 if (recorded != null) player.playBack(recorded, test::played);
+                boolean special = whisperKey || shoutKey;
+                Boolean key = settings.pushToTalk ? talkKey || special : null;
+                // a song changes nothing about when the microphone is heard: the player's key, or their voice
+                boolean sang = false;
+                if (sung == null) sings.close();
+                else if (sings.open(frame, key, settings.threshold) && maySing(now)) {
+                    MicChain.amplify(sung, settings.micVolume);
+                    Karaoke.onMicFrame(sung);
+                    sang = true;
+                }
                 if (mayBeSent && maySend(now)) {
-                    boolean special = whisperKey || shoutKey;
                     int mode = whisperKey ? VoicePacket.WHISPER : shoutKey && may(VoiceMessage.MAY_SHOUT) ? VoicePacket.SHOUT : VoicePacket.NORMAL;
-                    chain.frame(frame, settings.pushToTalk ? talkKey || special : null, settings.threshold, mode);
+                    chain.frame(frame, key, settings.threshold, mode);
                 } else chain.silence();
-                talking = chain.talking();
+                talking = sang || chain.talking();
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException | LinkageError e) { // no sound system yet, or it went: again later

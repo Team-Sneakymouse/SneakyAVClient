@@ -16,6 +16,9 @@ public final class GroupVolumes {
     /** The highest a volume, a group's volume or a share is set to: 200%. Simple Voice Chat's own screen goes to 400%. */
     public static final double MAX = 2.0;
 
+    /** A server names the sliders, and each one's share is saved: no more than this many. */
+    static final int MOST = 1000;
+
     private final Map<String, Double> groups = new HashMap<>();
     private final Map<String, Double> shares = new HashMap<>();
     /** What a row muted with its button goes back to. */
@@ -139,6 +142,7 @@ public final class GroupVolumes {
      * the first time since the game started, as its volume then comes from Simple Voice Chat's file.
      */
     public Double sync(String group, String slider, double volume, boolean follow) {
+        if (shares.size() >= MOST && !shares.containsKey(slider)) return null;
         double of = group(group);
         boolean seen = !synced.add(slider);
         double usable = valid(volume); // what isn't usable as it is gets set to ours below

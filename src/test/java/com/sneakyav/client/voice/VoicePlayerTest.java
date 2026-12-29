@@ -212,6 +212,18 @@ class VoicePlayerTest {
     }
 
     @Test
+    void anEndDoesntMoveWhatIsStillWaitingToPlay() throws Exception {
+        player.session(1);
+        List<VoicePacket.Entry> bell = new ArrayList<>();
+        for (VoicePacket.Entry e : hum(7, 4)) bell.add(new VoicePacket.Entry(7, 0, false, false, e.seq(), 20, 3, 0, 0, e.opus()));
+        bell.add(VoicePacket.Entry.flat(7, 0, bell.getLast().seq() + 1, new byte[0]));
+        player.heard(1, bell);
+        await(() -> !voices.isEmpty() && voices.getFirst().blocks == 4);
+        assertEquals(3, voices.getFirst().x);
+        assertFalse(voices.getFirst().flat, "it would play at full volume from everywhere");
+    }
+
+    @Test
     void whatTheModPlaysItselfStaysAConstantBitBehind() throws Exception {
         volume = 0.5f;
         for (int i = 0; i < 4; i++) player.local(0, "sendsound", tone());

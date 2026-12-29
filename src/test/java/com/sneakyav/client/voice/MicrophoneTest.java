@@ -49,6 +49,21 @@ class MicrophoneTest {
     }
 
     @Test
+    void theGateIsOpenOnlyWhileTheKeyIsHeldOrTheVoiceIsLoudEnough() {
+        MicChain.Gate gate = new MicChain.Gate();
+        assertFalse(gate.open(tone(-10, 0), false, -45), "loud, but the key isn't held");
+        assertTrue(gate.open(silence(), true, -45));
+        assertFalse(gate.open(silence(), false, -45));
+        assertFalse(gate.open(silence(), null, -45));
+        assertTrue(gate.open(tone(-20, 0), null, -45));
+        for (int i = 0; i < MicChain.HANG_FRAMES; i++) assertTrue(gate.open(silence(), null, -45));
+        assertFalse(gate.open(silence(), null, -45));
+        gate.open(tone(-20, 0), null, -45);
+        gate.close();
+        assertFalse(gate.open(silence(), null, -45));
+    }
+
+    @Test
     void byKeyItSendsExactlyWhileHeld() {
         chain.frame(tone(-10, 0), false, -45, VoicePacket.NORMAL);
         assertTrue(sent.isEmpty(), "loud, but the key isn't held");
