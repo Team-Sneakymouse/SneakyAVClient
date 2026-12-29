@@ -8,6 +8,7 @@ import net.minecraft.resources.Identifier;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -28,9 +29,12 @@ abstract class TextureAtlasMixin {
     private List<TextureAtlasSprite> sprites;
 
     @Inject(method = "upload", at = @At("RETURN"))
-    private void sneakyavclient$release(CallbackInfo ci) {
-        if (!location.equals(LOCATION_ITEMS)) return;
-        FreedMemory.loading();
+    private void sneakyavclient$uploaded(CallbackInfo ci) {
+        if (location.equals(LOCATION_ITEMS)) FreedMemory.loaded(this::sneakyavclient$release);
+    }
+
+    @Unique
+    private void sneakyavclient$release() {
         if (!SpriteImages.ON) return;
         for (TextureAtlasSprite sprite : sprites) {
             ((SpriteImages.Releasable) (Object) ((SpriteContentsAccessor) sprite.contents()).sneakyavclient$image()).sneakyavclient$release();

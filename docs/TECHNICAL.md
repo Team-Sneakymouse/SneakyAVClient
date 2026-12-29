@@ -148,6 +148,28 @@ voice chat's own screen keeps its new volume (in a muted group it is put back); 
 The menu reaches voice chat's screens and volumes through its internal classes (checked with 2.6.28; all of it in
 `voice/SvcReflection.java`). What another version doesn't have is greyed out; the rest works.
 
+## Less memory for resource packs
+
+Works on every server and by itself. Measured on Minecraft 26.4 at the title screen, with the server's packs of December
+2026, on a computer without a graphics card (so graphics memory is counted too):
+
+| | Without | With |
+|---|---|---|
+| Fonts (2,841 of them) | 3.8 GB | 1.8 GB |
+| Item pictures (225 million pixels) | 5.0 GB | 4.1 GB |
+| No pack, to compare | | 1.6 GB |
+
+- **Font images** are let go once their letters are measured. The PNG stays, once for all fonts that use it, and is
+  decoded again when a letter is drawn for the first time. Copies on the graphics card are kept up to 32 MB together.
+- **Font tables** take what their letters need, not 17 KB per image.
+- **Font textures**: Minecraft gives every font a texture of 256 KB for the box of a missing letter, also when nobody sees
+  the font. Fonts share that one, and get their own with their first letter.
+- **Item pictures** are let go once the loading screen is gone, when they are on the graphics card. If something reads one later, it is decoded from its
+  pack again. Blocks keep theirs, because map mods read them while playing.
+- **Freed memory** goes back to the computer once the loading screen is gone. Minecraft's memory library would keep it.
+
+To compare: `-Dsneakyav.fonts=vanilla` and `-Dsneakyav.sprites=vanilla` in the launcher's Java arguments switch these off.
+
 ## Build
 
 Java 25:

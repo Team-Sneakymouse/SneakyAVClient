@@ -10,20 +10,22 @@ import org.lwjgl.system.jemalloc.JEmalloc;
 public final class FreedMemory {
     /** All arenas together: MALLCTL_ARENAS_ALL. */
     private static final String PURGE = "arena.4096.purge";
-    private static volatile boolean wanted;
+    /** Render thread. */
+    private static Runnable release;
 
     private FreedMemory() {
     }
 
-    /** Images were freed by the loading that is going on. */
-    public static void loading() {
-        wanted = true;
+    /** Packs are being loaded; {@code then} frees what is not needed once all mods are done with it. */
+    public static void loaded(Runnable then) {
+        release = then;
     }
 
     /** Every tick: once the loading screen is gone. */
     public static void tick(Minecraft client) {
-        if (!wanted || client.gui.overlay() != null) return;
-        wanted = false;
+        if (release == null || client.gui.overlay() != null) return;
+        release.run();
+        release = null;
         Thread.ofPlatform().daemon().name("SneakyAV freed memory").start(() -> {
             try {
                 JEmalloc.je_mallctl(PURGE, null, null, null);

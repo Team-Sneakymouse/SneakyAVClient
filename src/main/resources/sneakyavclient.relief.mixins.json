@@ -1,7 +1,8 @@
 {
 	"required": true,
 	"package": "com.sneakyav.client.relief.mixin",
+	"plugin": "com.sneakyav.client.relief.ReliefMixins",
 	"compatibilityLevel": "JAVA_25",
-	"client": ["BitmapFontMixin", "CodepointMapMixin", "FontSetMixin", "FontSheetMixin", "GlyphStitcherAccessor", "NativeImageMixin", "SpriteContentsAccessor", "SpriteResourceLoaderMixin", "TextureAtlasMixin"],
+	"client": ["BitmapFontMixin", "CodepointMapMixin", "FontSetMixin", "FontSheetMixin", "GlyphStitcherAccessor", "ItemModelMixin", "NativeImageMixin", "SpriteContentsAccessor", "SpriteResourceLoaderMixin", "TextureAtlasMixin"],
 	"injectors": { "defaultRequire": 1 }
 }

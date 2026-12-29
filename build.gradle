@@ -42,6 +42,10 @@ if (!withVideo) {
 	sourceSets.test.java.exclude 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
 			'com/sneakyav/client/video/**'
 }
+// 26.2 keeps the faces of item models another way: ReliefMixins leaves this out there.
+if (project.minecraft_version.startsWith('26.2')) {
+	sourceSets.main.java.exclude 'com/sneakyav/client/relief/ItemModels.java', 'com/sneakyav/client/relief/mixin/ItemModelMixin.java'
+}
 
 // Native decoders: natives/<platform>/<file> go into the jar under /natives/<platform>/, listed with their SHA-256
 // in /natives/natives.properties, which Natives.java checks before loading. Only linux-x64 is in git; the others are

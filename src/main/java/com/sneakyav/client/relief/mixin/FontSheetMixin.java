@@ -2,8 +2,6 @@ package com.sneakyav.client.relief.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Share;
-import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.sneakyav.client.relief.FontSheets;
 import org.spongepowered.asm.mixin.Final;
@@ -30,17 +28,22 @@ abstract class FontSheetMixin implements FontSheets.GpuCopy {
     @Unique
     private static Field sneakyavclient$copy;
 
+    /** Decoded for the copy being made; still there only if that failed. */
+    @Unique
+    private NativeImage sneakyavclient$decoded;
+
     @WrapOperation(method = "gpuData", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/platform/NativeImage;getPixelBytes()Ljava/nio/ByteBuffer;"))
-    private ByteBuffer sneakyavclient$unpack(NativeImage image, Operation<ByteBuffer> pixels, @Share("decoded") LocalRef<NativeImage> decoded) {
+    private ByteBuffer sneakyavclient$unpack(NativeImage image, Operation<ByteBuffer> pixels) {
         NativeImage again = FontSheets.unpack(image);
         if (again == null) return pixels.call(image);
-        decoded.set(again);
+        sneakyavclient$done();
+        sneakyavclient$decoded = again;
         return pixels.call(again);
     }
 
     @Inject(method = "gpuData", at = @At("RETURN"))
-    private void sneakyavclient$copied(CallbackInfoReturnable<?> info, @Share("decoded") LocalRef<NativeImage> decoded) {
-        if (decoded.get() != null) decoded.get().close();
+    private void sneakyavclient$copied(CallbackInfoReturnable<?> info) {
+        sneakyavclient$done();
         if (((FontSheets.Packed) (Object) image).sneakyavclient$png() != null) {
             FontSheets.used(this, 4L * image.getWidth() * image.getHeight());
         }
@@ -49,6 +52,13 @@ abstract class FontSheetMixin implements FontSheets.GpuCopy {
     @Inject(method = "close", at = @At("HEAD"))
     private void sneakyavclient$close(CallbackInfo info) {
         FontSheets.gone(this);
+        sneakyavclient$done();
+    }
+
+    @Unique
+    private void sneakyavclient$done() {
+        if (sneakyavclient$decoded != null) sneakyavclient$decoded.close();
+        sneakyavclient$decoded = null;
     }
 
     @Override
