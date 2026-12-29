@@ -5,6 +5,7 @@ import com.sneakyav.client.audio.MixerModel.Entry;
 import com.sneakyav.client.audio.MixerModel.Header;
 import com.sneakyav.client.audio.MixerModel.Row;
 import com.sneakyav.client.audio.voice.PlayerVolumes;
+import com.sneakyav.client.audio.voice.SoundVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -60,7 +61,7 @@ final class MixerView {
     private final Font font = minecraft.font;
     /** One of them: the players, or the server's sounds. */
     private final PlayerVolumes people;
-    private final VoiceChat voice;
+    private final SoundVolumes voice;
     private final boolean players;
     private final int left, right, top, bottom, sliderWidth;
     private String filter = "";
@@ -75,7 +76,7 @@ final class MixerView {
     /** Its volume when the drag began. */
     private double draggedFrom;
 
-    MixerView(PlayerVolumes people, VoiceChat voice, int width, int top, int bottom) {
+    MixerView(PlayerVolumes people, SoundVolumes voice, int width, int top, int bottom) {
         this.people = people;
         this.voice = voice;
         this.players = people != null;
@@ -93,7 +94,7 @@ final class MixerView {
     }
 
     /** Whether "Heard now" can work on this tab: without voice chat's levels it would only hide. */
-    static boolean canFilter(PlayerVolumes people, VoiceChat voice) {
+    static boolean canFilter(PlayerVolumes people, SoundVolumes voice) {
         return people != null ? people.playerLevels() : voice.categoryLevels();
     }
 

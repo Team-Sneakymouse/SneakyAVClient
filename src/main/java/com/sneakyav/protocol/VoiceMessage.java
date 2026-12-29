@@ -2,6 +2,8 @@ package com.sneakyav.protocol;
 
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -13,7 +15,9 @@ import java.util.UUID;
  * c->s ANSWER(session, clientKey)                    both sides now have the session's keys ({@link VoiceCrypto})
  * s->c RULES(flags, normal, whisper, shout)          what the player may do, and how far each way of talking carries
  * s->c SPEAKER(id, player)                           whose voice the id in a bundle is, before its first bundle
- * c->s STATE(flags)                                  muted, deafened (a deafened player is sent no voice)
+ * s->c SLIDERS(list of id, name, description)        the volume sliders for the server's own sounds, all of them each time
+ * s->c SOUND(id, slider, entity)                     the id in a bundle is a sound of the server's, on that slider; entity -1 = none
+ * c->s STATE(flags)                                  muted, deafened (a deafened player is sent no voices, but still sounds)
  * both FRAME(packet)                                 one sealed VoicePacket through the game connection
  * </pre>
  */
@@ -21,7 +25,7 @@ public sealed interface VoiceMessage {
     String MODULE = "voice";
     int VERSION = 1;
 
-    int OFFER = 0, ANSWER = 1, RULES = 2, SPEAKER = 3, STATE = 4, FRAME = 5;
+    int OFFER = 0, ANSWER = 1, RULES = 2, SPEAKER = 3, STATE = 4, FRAME = 5, SLIDERS = 6, SOUND = 7;
 
     /**
      * RULES flags. VANISHED: only those who can see the vanished player hear them nearby, unless AUDIBLE says everyone
@@ -83,6 +87,35 @@ public sealed interface VoiceMessage {
         }
     }
 
+    /** A volume slider for sounds. */
+    record Slider(String id, String name, String description) { }
+
+    record Sliders(List<Slider> sliders) implements VoiceMessage {
+        @Override
+        public byte[] encode() {
+            return AvProtocol.encode(SLIDERS, out -> {
+                out.writeShort(sliders.size());
+                for (Slider s : sliders) {
+                    out.writeUTF(s.id());
+                    out.writeUTF(s.name());
+                    out.writeUTF(s.description());
+                }
+            });
+        }
+    }
+
+    /** @param entity what it sounds from where an entry says so ({@link VoicePacket.Entry#onEntity}), by its network id */
+    record Sound(int id, String slider, int entity) implements VoiceMessage {
+        @Override
+        public byte[] encode() {
+            return AvProtocol.encode(SOUND, out -> {
+                out.writeShort(id);
+                out.writeUTF(slider);
+                out.writeInt(entity);
+            });
+        }
+    }
+
     record State(int flags) implements VoiceMessage {
         public boolean has(int flag) {
             return (flags & flag) != 0;
@@ -113,6 +146,13 @@ public sealed interface VoiceMessage {
             case ANSWER -> new Answer(in.readInt(), fixed(in, VoiceCrypto.KEY_BYTES));
             case RULES -> new Rules(in.readUnsignedByte(), range(in), range(in), range(in));
             case SPEAKER -> new Speaker(in.readUnsignedShort(), new UUID(in.readLong(), in.readLong()));
+            case SLIDERS -> {
+                int n = AvProtocol.count(in, AvProtocol.MAX_LIST, 6);
+                List<Slider> sliders = new ArrayList<>(n);
+                for (int i = 0; i < n; i++) sliders.add(new Slider(AvProtocol.readUTF(in), AvProtocol.readUTF(in), AvProtocol.readUTF(in)));
+                yield new Sliders(List.copyOf(sliders));
+            }
+            case SOUND -> new Sound(in.readUnsignedShort(), AvProtocol.readUTF(in), in.readInt());
             case STATE -> new State(in.readUnsignedByte());
             case FRAME -> new Frame(AvProtocol.readBytes(in, VoicePacket.MAX_BYTES));
             default -> null;

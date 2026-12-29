@@ -20,7 +20,7 @@ final class VoiceSettings {
     static final float QUIETEST_MIC = -12, LOUDEST_MIC = 24, LEAST_THRESHOLD = -70, MOST_THRESHOLD = -15;
     /** The highest volume of a voice, and of everyone's. */
     static final float LOUDEST = (float) GroupVolumes.MAX;
-    private static final String PLAYER = "player-volume.";
+    private static final String PLAYER = "player-volume.", SOUND = "sound-volume.";
 
     /** The microphone's name, empty = the system's default. */
     volatile String microphone = "";
@@ -36,6 +36,8 @@ final class VoiceSettings {
     volatile boolean suppressNoise = true;
     /** The voices of single players, 0 to {@link #LOUDEST}; those not in it are at 1. */
     private final Map<UUID, Float> players = new ConcurrentHashMap<>();
+    /** The server's sounds by their slider's id, 0 to {@link #LOUDEST}; those not in it are at 1. */
+    private final Map<String, Float> sounds = new ConcurrentHashMap<>();
     volatile boolean muted;
     /** Servers, as host:port, where the player turned the microphone on. It stays closed on any other. */
     volatile Set<String> servers = Set.of();
@@ -63,6 +65,7 @@ final class VoiceSettings {
         volume = number(p, "voices-volume", volume, 0, LOUDEST);
         suppressNoise = Boolean.parseBoolean(p.getProperty("suppress-noise", "true"));
         for (String key : p.stringPropertyNames()) {
+            if (key.startsWith(SOUND)) soundVolume(key.substring(SOUND.length()), number(p, key, 1, 0, Float.MAX_VALUE));
             if (!key.startsWith(PLAYER)) continue;
             try {
                 volumeOf(UUID.fromString(key.substring(PLAYER.length())), number(p, key, 1, 0, Float.MAX_VALUE));
@@ -84,6 +87,15 @@ final class VoiceSettings {
         else players.put(player, Math.min(volume, LOUDEST));
     }
 
+    float soundVolume(String slider) {
+        return sounds.getOrDefault(slider, 1f);
+    }
+
+    void soundVolume(String slider, float volume) {
+        if (volume == 1 || !(volume >= 0)) sounds.remove(slider);
+        else sounds.put(slider, Math.min(volume, LOUDEST));
+    }
+
     private static float number(Properties p, String key, float otherwise, float least, float most) {
         try {
             float n = Float.parseFloat(p.getProperty(key, "").trim());
@@ -102,6 +114,7 @@ final class VoiceSettings {
         p.setProperty("voices-volume", Float.toString(volume));
         p.setProperty("suppress-noise", Boolean.toString(suppressNoise));
         players.forEach((player, volume) -> p.setProperty(PLAYER + player, Float.toString(volume)));
+        sounds.forEach((slider, volume) -> p.setProperty(SOUND + slider, Float.toString(volume)));
         p.setProperty("muted", Boolean.toString(muted));
         p.setProperty("microphone-servers", String.join("\n", servers));
         p.setProperty("deafened", Boolean.toString(deafened));

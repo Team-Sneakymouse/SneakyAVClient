@@ -1,7 +1,7 @@
 package com.sneakyav.client.audio;
 
 import com.sneakyav.client.audio.voice.PlayerVolumes;
-import com.sneakyav.client.audio.voice.VoiceChat;
+import com.sneakyav.client.audio.voice.SoundVolumes;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 
@@ -23,7 +23,7 @@ final class MenuLevels {
     }
 
     /** {@code people} and {@code sounds} may each be null. */
-    static void poll(PlayerVolumes people, VoiceChat sounds) {
+    static void poll(PlayerVolumes people, SoundVolumes sounds) {
         VoiceOutput output = VoiceOutput.get();
         long at = System.nanoTime() + BUFFERED_NANOS + (output == null ? 0 : output.laterThanUsualNanos());
         if (people != null) players(people, at);

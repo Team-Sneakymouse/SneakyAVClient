@@ -33,6 +33,16 @@ class JitterBufferTest {
     }
 
     @Test
+    void aSongWaitsLongerThanAVoice() {
+        buffer.least(JitterBuffer.SOUND);
+        for (int i = 0; i < 3; i++) add(i, i * 20);
+        assertEquals("SILENCE", next(45));
+        add(3, 60);
+        assertEquals("FRAME 0", next(60));
+        assertEquals(JitterBuffer.SOUND, buffer.target());
+    }
+
+    @Test
     void aLoneFrameStillPlaysOnceTheWaitIsOver() {
         add(1, 0);
         assertEquals("FRAME 1", next(40));
@@ -66,7 +76,7 @@ class JitterBufferTest {
         next(0);
         next(20);
         assertEquals("CONCEAL", next(40));
-        assertEquals(JitterBuffer.LEAST + 1, buffer.target());
+        assertEquals(JitterBuffer.VOICE + 1, buffer.target());
         add(3, 50);
         assertEquals("FRAME 3", next(60));
         for (int i = 0; i < JitterBuffer.MOST_CONCEALED; i++) assertEquals("CONCEAL", next(80 + i * 20));
@@ -80,7 +90,7 @@ class JitterBufferTest {
         buffer.add(2, new byte[0], 0);
         assertEquals("FRAME 1", next(0));
         assertEquals("SILENCE", next(20));
-        assertEquals(JitterBuffer.LEAST, buffer.target(), "an end isn't running dry");
+        assertEquals(JitterBuffer.VOICE, buffer.target(), "an end isn't running dry");
         add(3, 1000);
         assertEquals("SILENCE", next(1000));
         add(4, 1020);

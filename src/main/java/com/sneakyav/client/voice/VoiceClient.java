@@ -1,17 +1,23 @@
 package com.sneakyav.client.voice;
 
 import com.sneakyav.client.audio.AudioType;
+import com.sneakyav.client.audio.AudioModule;
 import com.sneakyav.client.audio.Ears;
+import com.sneakyav.client.audio.Karaoke;
 import com.sneakyav.client.audio.Speaker;
+import com.sneakyav.client.audio.VoiceOutput;
 import com.sneakyav.client.audio.voice.PlayerVolumes;
+import com.sneakyav.client.audio.voice.SoundVolumes;
 import com.sneakyav.protocol.VoiceMessage;
 import com.sneakyav.protocol.VoicePacket;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.entity.Entity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.security.GeneralSecurityException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -33,7 +39,14 @@ public final class VoiceClient {
     final MicTest test = new MicTest();
     private final VoicePlayer player;
     private final VoicePlayers players = new VoicePlayers(this);
-    private final Map<Integer, UUID> speakers = new ConcurrentHashMap<>();
+    private final ServerSounds sounds = new ServerSounds(this);
+
+    /** Whose number in the bundles it is: a player's, or a sound's on {@code slider}, perhaps put on an entity. */
+    private record Source(UUID player, String slider, int entity) { }
+
+    private final Map<Integer, Source> sources = new ConcurrentHashMap<>();
+    /** Where the entities are that sounds were put on, as of the last tick. */
+    private volatile Map<Integer, double[]> places = Map.of();
     private volatile VoiceLink link;
     private volatile VoiceMessage.Rules rules;
     private Consumer<VoiceMessage> game;
@@ -65,6 +78,7 @@ public final class VoiceClient {
     private VoiceClient(VoiceSettings settings) {
         this.settings = settings;
         player = new VoicePlayer(new Game());
+        VoiceOutput.own(() -> connected() ? new Output() : null);
         Thread.ofPlatform().daemon().name("SneakyAV microphone").start(this::microphone);
     }
 
@@ -80,20 +94,50 @@ public final class VoiceClient {
 
     /** Whoever was heard since joining. */
     Set<UUID> heardPlayers() {
-        return new HashSet<>(speakers.values());
+        Set<UUID> heard = new HashSet<>();
+        for (Source s : sources.values()) if (s.player() != null) heard.add(s.player());
+        return heard;
     }
 
     /** How loud {@code player} is talking, see {@link VoicePlayer#level}. */
     float levelOf(UUID player) {
         float most = Level.SILENT;
-        for (var s : speakers.entrySet()) if (s.getValue().equals(player)) most = Math.max(most, this.player.level(s.getKey()));
+        for (var s : sources.entrySet()) if (player.equals(s.getValue().player())) most = Math.max(most, this.player.level(s.getKey()));
         return most;
+    }
+
+    /** The server's sounds and their volumes, for the audio menu. */
+    public SoundVolumes sounds() {
+        return sounds;
+    }
+
+    /** How loud the sounds on {@code slider} arrive at the player, before their volumes. */
+    float levelOfSound(String slider) {
+        float most = player.localLevel(slider);
+        for (var s : sources.entrySet()) {
+            if (!slider.equals(s.getValue().slider())) continue;
+            float db = player.level(s.getKey());
+            if (db > Level.SILENT) most = Math.max(most, db + Level.db(player.nearness(s.getKey())));
+        }
+        return most;
+    }
+
+    /** Every client tick: where the entities are now that sounds come from. */
+    public void tick(Minecraft minecraft) {
+        if (sources.isEmpty() || minecraft.level == null) return;
+        Map<Integer, double[]> now = new HashMap<>();
+        for (Source s : sources.values()) {
+            if (s.slider() == null || s.entity() < 0 || now.containsKey(s.entity())) continue;
+            Entity entity = minecraft.level.getEntity(s.entity());
+            if (entity != null) now.put(s.entity(), new double[]{entity.getX(), entity.getEyeY(), entity.getZ()});
+        }
+        places = now;
     }
 
     /** How much of {@code player}'s voice reaches the player from where they talk, 0 to 1. */
     float nearness(UUID player) {
         float most = 0;
-        for (var s : speakers.entrySet()) if (s.getValue().equals(player)) most = Math.max(most, this.player.nearness(s.getKey()));
+        for (var s : sources.entrySet()) if (player.equals(s.getValue().player())) most = Math.max(most, this.player.nearness(s.getKey()));
         return most;
     }
 
@@ -134,7 +178,9 @@ public final class VoiceClient {
     public void received(VoiceMessage message) {
         switch (message) {
             case VoiceMessage.Rules r -> rules = r;
-            case VoiceMessage.Speaker s -> speakers.put(s.id(), s.player());
+            case VoiceMessage.Speaker s -> sources.put(s.id(), new Source(s.player(), null, -1));
+            case VoiceMessage.Sound s -> sources.put(s.id(), new Source(null, s.slider(), s.entity()));
+            case VoiceMessage.Sliders s -> sounds.sliders(s.sliders());
             case VoiceMessage.Frame f -> {
                 VoiceLink l = link;
                 if (l != null) l.receive(f.packet(), f.packet().length);
@@ -147,7 +193,9 @@ public final class VoiceClient {
         VoiceLink l = link;
         link = null;
         rules = null;
-        speakers.clear();
+        sources.clear();
+        places = Map.of();
+        sounds.sliders(List.of());
         player.session(0);
         if (l != null) l.close();
     }
@@ -211,6 +259,11 @@ public final class VoiceClient {
         return microphoneOn() && may(VoiceMessage.MAY_TALK) && test.state() == MicTest.State.OFF && to != null && link == to;
     }
 
+    /** Whether the player sings karaoke for {@code to}: their voice goes there with the music, while the server mutes them here. */
+    private boolean maySing(VoiceLink to) {
+        return Karaoke.singing() && microphoneOn() && test.state() == MicTest.State.OFF && to != null && link == to;
+    }
+
     /** Ends the microphone test, whatever it's doing. */
     void stopTest() {
         test.stop();
@@ -237,7 +290,8 @@ public final class VoiceClient {
                     denoiser = null; // it holds on to the last 10 ms, which were said to the other server
                     to[0] = now;
                 }
-                boolean wanted = watched || test.state() == MicTest.State.RECORDING || maySend(now);
+                boolean singing = maySing(now);
+                boolean wanted = watched || test.state() == MicTest.State.RECORDING || singing || maySend(now);
                 if (input != null && (!wanted || !settings.microphone.equals(name))) {
                     input.close();
                     input = null;
@@ -270,6 +324,11 @@ public final class VoiceClient {
                 boolean mayBeSent = System.nanoTime() - testedAt > AFTER_TEST && maySend(now);
                 if (!settings.suppressNoise || mayBeSent && !sendable) denoiser = null;
                 sendable = mayBeSent;
+                if (singing) { // before the noise is taken out, which would take some of the singing with it
+                    short[] sung = frame.clone();
+                    MicChain.amplify(sung, settings.micVolume);
+                    if (maySing(now)) Karaoke.onMicFrame(sung);
+                }
                 if (settings.suppressNoise) {
                     if (denoiser == null) denoiser = new Denoiser();
                     denoiser.clean(frame);
@@ -335,12 +394,69 @@ public final class VoiceClient {
 
         @Override
         public float volume(int speaker) {
-            return settings.deafened ? 0 : settings.volume * settings.volumeOf(speakers.get(speaker));
+            Source s = sources.get(speaker);
+            if (s == null) return UNKNOWN;
+            if (s.slider() != null) return volume(s.slider());
+            return settings.deafened ? 0 : settings.volume * settings.volumeOf(s.player());
+        }
+
+        @Override
+        public boolean sound(int speaker) {
+            Source s = sources.get(speaker);
+            return s != null && s.slider() != null;
+        }
+
+        @Override
+        public float volume(String slider) {
+            return settings.soundVolume(slider);
+        }
+
+        @Override
+        public double[] entity(int speaker) {
+            Source s = sources.get(speaker);
+            return s == null ? null : places.get(s.entity());
+        }
+
+        @Override
+        public void heard(int speaker) {
+            Source s = sources.get(speaker);
+            if (s != null && s.slider() != null) AudioModule.heard(s.slider());
         }
 
         @Override
         public Speaker open(String device, AudioType type) {
             return Speaker.open(device, type);
+        }
+    }
+
+    /** Our voice chat as what the mod plays the server's songs and karaoke on. */
+    private final class Output implements VoiceOutput {
+        /** SneakySendSound's own slider, which the server adds. */
+        private static final String SLIDER = "sendsound";
+        /** Simple Voice Chat's usual delay, which servers count on, and ours: the frames a sound waits for before its first is played, and half a round. */
+        private static final long USUAL_NANOS = 100_000_000L, OURS_NANOS = (JitterBuffer.SOUND - 1) * 20_000_000L + 10_000_000L;
+
+        @Override
+        public Consumer<short[]> channel(int slot) {
+            return frame -> {
+                AudioModule.heard(SLIDER);
+                player.local(slot, SLIDER, frame);
+            };
+        }
+
+        @Override
+        public String notReady() {
+            return connected() ? null : "voice chat is not connected";
+        }
+
+        @Override
+        public float volume(String slider) {
+            return connected() ? master * settings.soundVolume(slider) : 0;
+        }
+
+        @Override
+        public long laterThanUsualNanos() {
+            return OURS_NANOS - USUAL_NANOS;
         }
     }
 }

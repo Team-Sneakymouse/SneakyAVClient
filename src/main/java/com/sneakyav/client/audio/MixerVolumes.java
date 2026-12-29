@@ -7,6 +7,7 @@ import com.sneakyav.client.audio.MixerModel.Entry;
 import com.sneakyav.client.audio.MixerModel.Header;
 import com.sneakyav.client.audio.MixerModel.Row;
 import com.sneakyav.client.audio.voice.PlayerVolumes;
+import com.sneakyav.client.audio.voice.SoundVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -19,9 +20,10 @@ import java.util.Map;
 
 /**
  * The volume behind every row of the Players and Server sounds tabs. Players are the volumes
- * of the voice chat in use ({@link PlayerVolumes}), ungrouped sounds Simple Voice Chat's as they are; a group's volume and its sliders' shares are ours (see {@link GroupVolumes}), and Simple
- * Voice Chat gets the result: a grouped slider moved in its own screen while that screen is open is followed, and put
- * back at any other time. The sounds are there only when Simple Voice Chat is installed. The file is SneakyVoiceMixer's, which this
+ * of the voice chat in use ({@link PlayerVolumes}), ungrouped sounds too ({@link SoundVolumes}); a group's volume and its
+ * sliders' shares are ours (see {@link GroupVolumes}), the same for both voice chats, which get the result. In Simple Voice
+ * Chat a grouped slider moved in its own screen while that screen is open is followed, and put
+ * back at any other time. The file is SneakyVoiceMixer's, which this
  * replaces, plus what muted rows go back to. Client thread only.
  */
 final class MixerVolumes {
@@ -97,7 +99,7 @@ final class MixerVolumes {
      * volume that isn't ours (a stale file, another mod) is put back.
      */
     static void tick(boolean follow) {
-        VoiceChat voice = VoiceChat.get();
+        SoundVolumes voice = SoundVolumes.current();
         if (voice == null || !voice.soundsSupported()) return;
         GroupVolumes volumes = volumes();
         for (String slider : voice.categories()) {
@@ -119,13 +121,17 @@ final class MixerVolumes {
             case Header header -> volumes().group(header.mix());
             case Entry entry when entry.player() != null -> playerVolume(PlayerVolumes.current(), entry);
             case Entry entry when entry.mix() != null -> volumes().share(entry.sound());
-            case Entry entry -> GroupVolumes.played(VoiceChat.get().categoryVolume(entry.sound()));
+            case Entry entry -> soundVolume(SoundVolumes.current(), entry);
         };
     }
 
     /** What a slider in a group really plays at, or the same as {@link #get} for any other row. */
     static double heard(Entry entry) {
         return entry.mix() == null ? get(entry) : volumes().volume(entry.mix(), entry.sound());
+    }
+
+    private static double soundVolume(SoundVolumes voice, Entry entry) {
+        return voice == null ? 1 : GroupVolumes.played(voice.categoryVolume(entry.sound()));
     }
 
     /** Voice chat may have gone since the menu was drawn. */
@@ -135,11 +141,12 @@ final class MixerVolumes {
 
     /** Takes effect at once; {@link #save} keeps it. */
     static void set(Row row, double volume) {
-        VoiceChat voice = VoiceChat.get();
+        SoundVolumes voice = SoundVolumes.current();
         if (volume > 0) volumes().forget(key(row));
         switch (row) {
             case Header header -> {
                 volumes().setGroup(header.mix(), volume);
+                if (voice == null) return;
                 for (String slider : voice.categories()) {
                     // A slider the tick hasn't given a share yet keeps its volume until it has
                     if (header.mix().equals(MixerModel.group(slider).mix()) && volumes().knows(slider)) {
@@ -150,9 +157,11 @@ final class MixerVolumes {
             case Entry entry when entry.player() != null -> setPlayer(PlayerVolumes.current(), entry, volume);
             case Entry entry when entry.mix() != null -> {
                 volumes().setShare(entry.sound(), volume);
-                voice.categoryVolume(entry.sound(), volumes().volume(entry.mix(), entry.sound()));
+                if (voice != null) voice.categoryVolume(entry.sound(), volumes().volume(entry.mix(), entry.sound()));
             }
-            case Entry entry -> voice.categoryVolume(entry.sound(), volume);
+            case Entry entry -> {
+                if (voice != null) voice.categoryVolume(entry.sound(), volume);
+            }
         }
     }
 
@@ -187,7 +196,8 @@ final class MixerVolumes {
         return switch (row) {
             case Header header -> "group:" + header.mix();
             case Entry entry when entry.player() != null -> playerKey(PlayerVolumes.current(), entry);
-            case Entry entry -> "slider:" + entry.sound();
+            case Entry entry when entry.mix() != null || SoundVolumes.current() instanceof VoiceChat -> "slider:" + entry.sound();
+            case Entry entry -> "own-slider:" + entry.sound();
         };
     }
 
@@ -195,7 +205,10 @@ final class MixerVolumes {
         if (row instanceof Entry entry && entry.player() != null) {
             PlayerVolumes voice = PlayerVolumes.current();
             if (voice != null) voice.savePlayers();
-        } else VoiceChat.get().saveCategories();
+        } else {
+            SoundVolumes voice = SoundVolumes.current();
+            if (voice != null) voice.saveCategories();
+        }
         if (row instanceof Header || (row instanceof Entry entry && entry.mix() != null)) write();
         else flush(); // what a player or an ungrouped sound goes back to is in our file too
     }

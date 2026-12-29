@@ -1,15 +1,11 @@
 package com.sneakyav.client.audio.voice;
 
-import com.sneakyav.client.audio.MixerModel;
-
-import java.util.List;
-
 /**
  * Everything the audio menu needs from Simple Voice Chat, so the menu itself knows nothing of it. Set only when voice
  * chat is installed. Nothing here throws: what this version of voice chat doesn't have or can't do says so, and stays
  * off. Client thread only.
  */
-public interface VoiceChat extends PlayerVolumes {
+public interface VoiceChat extends PlayerVolumes, SoundVolumes {
 
     /** Voice chat's screens. */
     enum Page { SPEAKER, MICROPHONE, SETTINGS, MENU, VOLUMES }
@@ -48,26 +44,9 @@ public interface VoiceChat extends PlayerVolumes {
     /** Takes effect at once and is saved, as with voice chat's own button and key. */
     void iconsHidden(boolean hidden);
 
-    boolean soundsSupported();
-
-    /** "Everything else" first, then the categories server plugins registered, by name. */
-    List<MixerModel.Sound> sounds();
-
-    /** The ids of the categories server plugins registered. */
-    List<String> categories();
-
-    double categoryVolume(String category);
-
-    /** Takes effect at once; {@link #saveCategories} writes it to voice chat's own config file. */
-    void categoryVolume(String category, double volume);
-
-    void saveCategories();
-
-    /** Whether {@link #categoryLevel} works. */
-    boolean categoryLevels();
-
-    /** As {@link #playerLevel}, for a category a server plugin registered. */
-    double categoryLevel(String category);
+    /** One and the same for players and sounds. */
+    @Override
+    double overallVolume();
 
     static VoiceChat get() {
         return Holder.voice;

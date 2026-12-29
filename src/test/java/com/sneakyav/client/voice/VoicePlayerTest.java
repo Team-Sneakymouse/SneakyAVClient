@@ -20,11 +20,14 @@ class VoicePlayerTest {
     private final List<Sound> voices = new CopyOnWriteArrayList<>();
     private volatile int free = 1000;
     private volatile float volume = 1, master = 1;
+    private volatile double[] entity;
+    private final List<Integer> heard = new CopyOnWriteArrayList<>();
 
     private final class Sound implements Speaker.Voice {
         volatile boolean closed, flat;
         volatile int queued, blocks;
         volatile float gain = 1, peak;
+        volatile double x;
         private long startedAt = -1;
         private int startedBlocks;
 
@@ -34,7 +37,7 @@ class VoicePlayerTest {
         }
 
         public void flat() { flat = true; }
-        public void at(double x, double y, double z, float range) { }
+        public void at(double x, double y, double z, float range) { this.x = x; }
 
         public synchronized int room() {
             int p = played();
@@ -72,6 +75,10 @@ class VoicePlayerTest {
         public AudioType audioType() { return AudioType.NORMAL; }
         public float master() { return master; }
         public float volume(int speaker) { return volume; }
+        public float volume(String slider) { return volume; }
+        public boolean sound(int speaker) { return speaker == 8; }
+        public double[] entity(int speaker) { return entity; }
+        public void heard(int speaker) { heard.add(speaker); }
 
         public Speaker open(String device, AudioType type) {
             return new Speaker() {
@@ -152,12 +159,68 @@ class VoicePlayerTest {
     void theMeterKnowsHowFarAShoutCarries() throws Exception {
         player.session(1);
         List<VoicePacket.Entry> shout = new ArrayList<>();
-        for (VoicePacket.Entry e : talk(7, 0, 20)) shout.add(new VoicePacket.Entry(7, VoicePacket.SHOUT, false, e.seq(), 28, 0, 0, 21, e.opus()));
+        for (VoicePacket.Entry e : talk(7, 0, 20)) shout.add(new VoicePacket.Entry(7, VoicePacket.SHOUT, false, false, e.seq(), 28, 0, 0, 21, e.opus()));
         player.heard(1, shout);
         player.heard(1, talk(8, 0, 20));
         await(() -> player.nearness(7) > 0 && player.nearness(8) > 0);
         assertEquals(0.25, player.nearness(7), 0.001);
         assertEquals(1, player.nearness(8), "a call");
+    }
+
+    private static List<VoicePacket.Entry> hum(int speaker, int frames) {
+        List<VoicePacket.Entry> hum = new ArrayList<>();
+        MicChain chain = new MicChain(m -> hum.add(VoicePacket.Entry.flat(speaker, 0, m.seq(), m.opus())));
+        for (int i = 0; i < frames; i++) chain.frame(tone(), true, 0, 0);
+        return hum;
+    }
+
+    private static short[] tone() {
+        short[] frame = new short[960];
+        for (int i = 0; i < frame.length; i++) frame[i] = (short) (3000 * Math.sin(2 * Math.PI * 250 * i / 48_000));
+        return frame;
+    }
+
+    @Test
+    void aSoundWaitsUntilItsKnownWhatItIsAndThenPlaysWhole() throws Exception {
+        volume = VoicePlayer.Surroundings.UNKNOWN;
+        player.session(1);
+        player.heard(1, hum(7, 6));
+        Thread.sleep(100);
+        assertEquals(0, voices.getFirst().blocks);
+        assertTrue(heard.isEmpty());
+        volume = 1;
+        await(() -> voices.getFirst().blocks == 6);
+        assertEquals(1, voices.getFirst().gain);
+        assertTrue(heard.contains(7));
+        volume = VoicePlayer.Surroundings.UNKNOWN;
+        player.heard(1, hum(8, 6));
+        await(() -> voices.size() == 2 && voices.get(1).blocks > 0);
+        assertEquals(0, voices.get(1).gain, "nobody ever said what it is");
+    }
+
+    @Test
+    void aSoundOnAnEntityComesFromWhereThePlayerSeesIt() throws Exception {
+        player.session(1);
+        List<VoicePacket.Entry> radio = new ArrayList<>();
+        for (VoicePacket.Entry e : hum(7, 20)) radio.add(new VoicePacket.Entry(7, 0, false, true, e.seq(), 20, 3, 0, 0, e.opus()));
+        player.heard(1, radio.subList(0, 10));
+        await(() -> !voices.isEmpty() && voices.getFirst().x == 3);
+        entity = new double[]{5, 0, 0};
+        player.heard(1, radio.subList(10, 20));
+        await(() -> voices.getFirst().x == 5);
+        await(() -> player.nearness(7) == 0.75f);
+    }
+
+    @Test
+    void whatTheModPlaysItselfStaysAConstantBitBehind() throws Exception {
+        volume = 0.5f;
+        for (int i = 0; i < 4; i++) player.local(0, "sendsound", tone());
+        await(() -> !voices.isEmpty() && voices.getFirst().blocks == VoicePlayer.LOCAL_DELAY + 4);
+        assertEquals(0.5f, voices.getFirst().gain);
+        assertTrue(player.localLevel("sendsound") > -30);
+        assertEquals(Level.SILENT, player.localLevel("music"));
+        player.session(3);
+        await(() -> voices.getFirst().closed);
     }
 
     @Test

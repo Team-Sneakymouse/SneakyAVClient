@@ -26,7 +26,12 @@ public final class Karaoke {
         return encoder != null;
     }
 
-    /** Called from SVC's audio thread with each 960-sample mic frame. */
+    /** Whether the player sings to a track now, so their microphone is needed. Any thread. */
+    public static boolean singing() {
+        return Playback.karaoke() != null;
+    }
+
+    /** Called from the voice chat's microphone thread with each 960-sample mic frame. */
     public static synchronized void onMicFrame(short[] audio) {
         Playback play = Playback.karaoke();
         if (play == null || audio == null || audio.length != Playback.FRAME) return;

@@ -1,6 +1,7 @@
 package com.sneakyav.client.audio;
 
 import com.sneakyav.client.audio.voice.PlayerVolumes;
+import com.sneakyav.client.audio.voice.SoundVolumes;
 import com.sneakyav.client.audio.voice.VoiceChat;
 import com.sneakyav.client.relief.ItemTextures;
 import com.sneakyav.client.voice.VoiceClient;
@@ -309,11 +310,12 @@ final class AudioScreen extends Screen {
 
     private void volumes(boolean players) {
         VoiceChat voice = VoiceChat.get();
-        if (players ? people == null : voice == null) {
+        SoundVolumes sounds = SoundVolumes.current();
+        if (players ? people == null : sounds == null) {
             middle(NEEDS_VOICE_CHAT);
             return;
         }
-        if (!(players ? people.playersSupported() : voice.soundsSupported())) {
+        if (!(players ? people.playersSupported() : sounds.soundsSupported())) {
             middle(UNSUPPORTED);
             Button own = page("Open voice chat volumes", voice, VoiceChat.Page.VOLUMES);
             own.setRectangle(200, 20, width / 2 - 100, height / 2);
@@ -330,7 +332,7 @@ final class AudioScreen extends Screen {
                 "List only what there is sound from"))).build();
         addRenderableWidget(heard);
         refresh.add(() -> {
-            heard.active = MixerView.canFilter(players ? people : null, voice);
+            heard.active = MixerView.canFilter(players ? people : null, sounds);
             heard.setMessage(Component.literal(heard.active ? heardLabel() : "Heard now: off"));
         });
         search.setHint(Component.literal("Search").withStyle(style -> style.withColor(DIM)));
@@ -339,7 +341,7 @@ final class AudioScreen extends Screen {
         search.setResponder(text -> searched = text);
         addRenderableWidget(search);
         setInitialFocus(search);
-        MixerView view = new MixerView(players ? people : null, voice, width, 52, height - 40);
+        MixerView view = new MixerView(players ? people : null, sounds, width, 52, height - 40);
         mixer = view;
         addRenderableWidget(new Canvas(0, 52, width, height - 76, graphics -> {
             view.filter(searched);
@@ -420,13 +422,14 @@ final class AudioScreen extends Screen {
 
     /** What plays the server's sounds now, and on a second line why not this mod. */
     private static String[] playsThrough() {
-        if (VoiceChat.get() == null) return new String[] {"nothing", "Simple Voice Chat isn't installed"};
+        boolean own = VoiceClient.get().connected();
+        if (!own && VoiceChat.get() == null) return new String[] {"nothing", "Simple Voice Chat isn't installed"};
         if (!AudioModule.connected()) return new String[] {"nothing right now", ""};
         VoiceOutput output = VoiceOutput.get();
         String silent = output == null ? "voice chat is not connected" : output.notReady();
         if (silent != null) return new String[] {"nothing", silent};
         String why = AudioModule.VOICES_ENGINE.notReady();
-        return why == null ? new String[] {"This mod", ""} : new String[] {"Simple Voice Chat", "Not this mod: " + why};
+        return why == null ? new String[] {"This mod", ""} : new String[] {own ? "This mod, as they arrive" : "Simple Voice Chat", (own ? "Not from saved songs: " : "Not this mod: ") + why};
     }
 
     private String saved() {
@@ -553,7 +556,7 @@ final class AudioScreen extends Screen {
     public void tick() {
         voiceChanged();
         refresh.forEach(Runnable::run);
-        MenuLevels.poll(PlayerVolumes.current(), VoiceChat.get());
+        MenuLevels.poll(PlayerVolumes.current(), SoundVolumes.current());
         Meters.LIVE.tick(System.nanoTime());
         if (shown == Tab.SONGS && ++ticks % USAGE_TICKS == 0 && usage.isDone()) usage = AudioModule.cache.usage();
     }

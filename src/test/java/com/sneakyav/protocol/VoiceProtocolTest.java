@@ -36,7 +36,8 @@ class VoiceProtocolTest {
     void messagesDecodeToThemselves() throws IOException {
         for (VoiceMessage m : List.of(new VoiceMessage.Offer(-5, KEY, NONCE, "play.example", 24454), new VoiceMessage.Answer(-5, KEY),
                 new VoiceMessage.Rules(3, 14, 7, 28), new VoiceMessage.Speaker(65535, new UUID(1, 2)), new VoiceMessage.State(2),
-                new VoiceMessage.Frame(new byte[]{1, 2, 3}))) {
+                new VoiceMessage.Frame(new byte[]{1, 2, 3}), new VoiceMessage.Sliders(List.of(new VoiceMessage.Slider("music", "Music", "Songs in the streets"),
+                        new VoiceMessage.Slider("env", "Birds", ""))), new VoiceMessage.Sound(65535, "music", -1))) {
             byte[] bytes = m.encode();
             VoiceMessage decoded = VoiceMessage.decode(bytes);
             assertEquals(m.getClass(), decoded.getClass());
@@ -54,7 +55,7 @@ class VoiceProtocolTest {
         HexFormat hex = HexFormat.of();
         assertEquals("02034160000040e0000041e00000", hex.formatHex(new VoiceMessage.Rules(3, 14, 7, 28).encode()));
         assertEquals("0000000901aabb", hex.formatHex(new VoicePacket.Mic(9, VoicePacket.WHISPER, new byte[]{(byte) 0xAA, (byte) 0xBB}).encode()));
-        VoicePacket.Entry e = new VoicePacket.Entry(3, VoicePacket.SHOUT, false, 9, 28, 1, 2, 3, new byte[]{(byte) 0xCC});
+        VoicePacket.Entry e = new VoicePacket.Entry(3, VoicePacket.SHOUT, false, false, 9, 28, 1, 2, 3, new byte[]{(byte) 0xCC});
         ByteBuffer out = ByteBuffer.allocate(e.bytes());
         e.write(out);
         assertEquals("0003020000000901c03f80000040000000404000000001cc", hex.formatHex(out.array()));
@@ -64,7 +65,7 @@ class VoiceProtocolTest {
 
     @Test
     void bundlesDecodeToTheirEntries() throws IOException {
-        var near = new VoicePacket.Entry(65535, VoicePacket.WHISPER, false, 12, 7.5f, 1.5f, -64, 3e6f, new byte[]{1, 2});
+        var near = new VoicePacket.Entry(65535, VoicePacket.WHISPER, false, true, 12, 7.5f, 1.5f, -64, 3e6f, new byte[]{1, 2});
         var call = VoicePacket.Entry.flat(4, VoicePacket.NORMAL, -1, new byte[0]);
         ByteBuffer out = ByteBuffer.allocate(near.bytes() + call.bytes());
         near.write(out);
@@ -72,6 +73,9 @@ class VoiceProtocolTest {
         assertFalse(out.hasRemaining());
         List<VoicePacket.Entry> read = VoicePacket.readBundle(out.array());
         assertEquals(2, read.size());
+        assertTrue(read.get(0).onEntity());
+        assertFalse(read.get(1).onEntity());
+        assertEquals(VoicePacket.WHISPER, read.get(0).mode());
         assertEquals(7.5f, read.get(0).range());
         assertEquals(3e6f, read.get(0).z());
         assertEquals(65535, read.get(0).speaker());

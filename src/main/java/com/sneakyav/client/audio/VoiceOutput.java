@@ -3,10 +3,12 @@ package com.sneakyav.client.audio;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
- * Bridge to Simple Voice Chat, set by voice.SvcPlugin only when SVC is installed (so this package never loads SVC
- * classes itself). Null means no SVC: playback and karaoke are disabled.
+ * What this mod plays songs on: our own voice chat on a server that has it, else Simple Voice Chat, set by
+ * voice.SvcPlugin only when that is installed (so this package never loads its classes itself). Null means neither:
+ * playback and karaoke are disabled.
  */
 public interface VoiceOutput {
 
@@ -54,7 +56,13 @@ public interface VoiceOutput {
     }
 
     static VoiceOutput get() {
-        return Holder.output;
+        VoiceOutput own = Holder.own.get();
+        return own != null ? own : Holder.output;
+    }
+
+    /** Our own voice chat's, which gives null while it isn't connected. */
+    static void own(Supplier<VoiceOutput> own) {
+        Holder.own = own;
     }
 
     static void set(VoiceOutput output) {
@@ -63,6 +71,7 @@ public interface VoiceOutput {
 
     final class Holder {
         private static volatile VoiceOutput output;
+        private static volatile Supplier<VoiceOutput> own = () -> null;
 
         private Holder() {
         }

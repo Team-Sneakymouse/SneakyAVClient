@@ -19,6 +19,7 @@ public final class VoiceKeys {
         VoiceClient voice = VoiceClient.get();
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             voice.master = client.options.getSoundSourceVolume(SoundSource.MASTER);
+            voice.tick(client);
             voice.talkKey = talk.isDown();
             voice.whisperKey = whisper.isDown();
             voice.shoutKey = shout.isDown();

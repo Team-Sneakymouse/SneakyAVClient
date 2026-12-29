@@ -125,8 +125,7 @@ public final class AudioModule implements ClientModInitializer {
             tickPing();
             GameSurroundings.tick(VOICES_ENGINE);
             VoiceChat voice = VoiceChat.get();
-            if (voice == null) return;
-            boolean theirs = voice.isOwnScreen(client.gui.screen());
+            boolean theirs = voice != null && voice.isOwnScreen(client.gui.screen());
             if (client.player != null) MixerVolumes.tick(theirs);
             HeardSliders.live().save(System.nanoTime());
             if (AudioScreen.RETURN.closed(client.gui.screen(), theirs) && client.player != null) client.gui.setScreen(new AudioScreen());

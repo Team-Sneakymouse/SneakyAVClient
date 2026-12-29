@@ -4,7 +4,8 @@ import java.util.TreeMap;
 
 /**
  * Evens out one speaker's frames, which arrive unevenly, late, out of order or not at all. Playback asks for the next
- * 20 ms whenever it needs it. The delay starts at two frames, grows when it runs dry and shrinks again when all is well.
+ * 20 ms whenever it needs it. The delay starts at the least there is (two frames for a voice, as people answer each other; more for songs, where
+ * only a gap would be noticed), grows when it runs dry and shrinks again when all is well.
  */
 final class JitterBuffer {
     enum Kind {
@@ -22,17 +23,23 @@ final class JitterBuffer {
 
     private static final Next CONCEAL = new Next(Kind.CONCEAL, null), SILENCE = new Next(Kind.SILENCE, null);
     static final long FRAME_NANOS = 20_000_000L, CALM_NANOS = 10_000_000_000L;
-    static final int LEAST = 2, MOST = 8, MOST_WAITING = 50;
+    static final int VOICE = 2, SOUND = 4, MOST = 8, MOST_WAITING = 50;
     /** Frames concealed in a row before it's silence: 100 ms. */
     static final int MOST_CONCEALED = 5;
     /** A number this far back isn't late: the speaker started over. */
     private static final int STARTED_OVER = 100;
 
     private final TreeMap<Integer, byte[]> waiting = new TreeMap<>();
-    private int target = LEAST;
+    private int least = VOICE, target = VOICE;
     private boolean known, playing;
     private int next, concealed;
     private long firstAt, troubleAt;
+
+    /** The least delay from here on, in frames. */
+    void least(int frames) {
+        least = frames;
+        target = Math.max(target, frames);
+    }
 
     void add(int seq, byte[] opus, long now) {
         if (known && seq < next) {
@@ -61,7 +68,7 @@ final class JitterBuffer {
                 playing = false;
                 return SILENCE;
             }
-            if (now - troubleAt > CALM_NANOS && target > LEAST) {
+            if (now - troubleAt > CALM_NANOS && target > least) {
                 target--;
                 troubleAt = now;
             }

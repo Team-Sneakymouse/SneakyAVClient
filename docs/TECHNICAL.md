@@ -67,7 +67,14 @@ What it does:
   sends to the server itself: push-to-talk held or voice activated, not muted or disabled) is Opus-encoded
   (Concentus, bundled) and sent as `VOCAL`, stamped with the track position you were hearing.
 
-Simple Voice Chat is optional: without it the mod still caches files, but playback and karaoke are off.
+On a server with SneakyAV's voice chat all of this plays through that instead (`VoiceClient.Output`), with the same volumes:
+songs keep Simple Voice Chat's 100 ms of delay, so the karaoke delay you set still fits, and the microphone goes to
+karaoke before the noise is taken out, which would take some of the singing with it. There, sounds the server streams come in
+the same packets as voices. One is held back for up to half a second until the server said which slider it is on, and it's
+played from its entity as you see it, or from the place in the packet while you don't have that entity loaded. They wait for 4
+frames before they start, voices for 2.
+
+With neither voice chat the mod still caches files, but playback and karaoke are off.
 
 Config: `config/sneakyavclient.properties`, `karaoke-latency-ms` (default 160): your audio output latency.
 

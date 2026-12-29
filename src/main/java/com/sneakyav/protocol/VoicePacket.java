@@ -16,7 +16,8 @@ import java.util.List;
  * s->c HELLO_ACK(token i64)         to where a packet came from. The server sends voice to an address only once its token
  *                                   came back from there, so nobody can have voice sent to someone else
  * c->s MIC(seq i32, mode u8, opus)  20 ms of voice; no opus = the talk ended
- * s->c BUNDLE(entries)              everyone this player hears, in one packet (or a few)
+ * s->c BUNDLE(entries)              everyone and everything this player hears, in one packet (or a few)
+ *                                   speaker: a player (SPEAKER) or a sound of the server's (SOUND)
  *   entry: [speaker u16][flags u8][seq i32] ([range u16, 1/16 block][x y z f32] unless FLAT) [length u16][opus]
  * </pre>
  */
@@ -31,6 +32,8 @@ public final class VoicePacket {
     /** Largest Opus frame a client may send (200 kbit/s at 20 ms). */
     public static final int MAX_OPUS = 500;
     public static final int MAX_BODY = MAX_BYTES - HEADER_BYTES - TAG_BYTES;
+    /** Largest Opus frame in a BUNDLE: music may take more than a voice. */
+    public static final int MAX_SOUND = 1100;
     public static final float MAX_RANGE = 4095;
 
     /** 20 ms at 48 kHz. */
@@ -41,6 +44,8 @@ public final class VoicePacket {
     private static final int MODE_BITS = 3;
     /** Entry flag: heard at any distance and from nowhere in particular (a channel). */
     public static final int FLAT = 4;
+    /** Entry flag: the sound comes from its entity (SOUND) if the player has it loaded, else from the place given. */
+    public static final int ON_ENTITY = 8;
 
     /** The body of HELLO and HELLO_ACK. */
     public static byte[] token(long token) {
@@ -66,10 +71,10 @@ public final class VoicePacket {
         }
     }
 
-    /** @param range how far the voice carries, in blocks; 0 for a flat one, which has no place either */
-    public record Entry(int speaker, int mode, boolean flat, int seq, float range, float x, float y, float z, byte[] opus) {
+    /** @param range how far it carries, in blocks; 0 for a flat one, which has no place either */
+    public record Entry(int speaker, int mode, boolean flat, boolean onEntity, int seq, float range, float x, float y, float z, byte[] opus) {
         public static Entry flat(int speaker, int mode, int seq, byte[] opus) {
-            return new Entry(speaker, mode, true, seq, 0, 0, 0, 0, opus);
+            return new Entry(speaker, mode, true, false, seq, 0, 0, 0, 0, opus);
         }
 
         public int bytes() {
@@ -77,7 +82,7 @@ public final class VoicePacket {
         }
 
         public void write(ByteBuffer out) {
-            out.putShort((short) speaker).put((byte) (mode | (flat ? FLAT : 0))).putInt(seq);
+            out.putShort((short) speaker).put((byte) (mode | (flat ? FLAT : 0) | (onEntity ? ON_ENTITY : 0))).putInt(seq);
             if (!flat) out.putShort((short) Math.round(Math.clamp(range, 0, MAX_RANGE) * 16)).putFloat(x).putFloat(y).putFloat(z);
             out.putShort((short) opus.length).put(opus);
         }
@@ -99,10 +104,10 @@ public final class VoicePacket {
                     if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(z)) throw new IOException("no such place");
                 }
                 int length = in.getShort() & 0xFFFF;
-                if (length > MAX_OPUS || length > in.remaining()) throw new IOException("frame of " + length);
+                if (length > MAX_SOUND || length > in.remaining()) throw new IOException("frame of " + length);
                 byte[] opus = new byte[length];
                 in.get(opus);
-                entries.add(new Entry(speaker, flags & MODE_BITS, flat, seq, range, x, y, z, opus));
+                entries.add(new Entry(speaker, flags & MODE_BITS, flat, (flags & ON_ENTITY) != 0, seq, range, x, y, z, opus));
             }
         } catch (BufferUnderflowException e) {
             throw new IOException("bundle cut short");

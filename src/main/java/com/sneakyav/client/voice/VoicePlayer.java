@@ -30,8 +30,23 @@ final class VoicePlayer implements AutoCloseable {
         /** Minecraft's Master Volume, 0 to 1. It is over everything played here. */
         float master();
 
-        /** How loud a speaker is played, by their number: 1 = as they are, more is louder. */
+        /** Not known yet whose number that is: it's held back until it is. */
+        float UNKNOWN = -1;
+
+        /** How loud a speaker or sound is played, by its number: 1 = as it is, more is louder. */
         float volume(int speaker);
+
+        /** Whether that number is a sound of the server's rather than someone's voice. */
+        boolean sound(int speaker);
+
+        /** The volume of the server's sounds on {@code slider}. */
+        float volume(String slider);
+
+        /** Where the entity is that a sound was put on, or null if it isn't here. */
+        double[] entity(int speaker);
+
+        /** There is sound from this speaker or sound, whatever its volume. */
+        void heard(int speaker);
 
         Speaker open(String device, AudioType type);
     }
@@ -43,7 +58,11 @@ final class VoicePlayer implements AutoCloseable {
 
     private final Surroundings game;
     /** More than a second of a crowd; what a server sends beyond that is dropped. */
-    static final int MOST_ARRIVED = 2048, MOST_SPEAKERS = 64;
+    static final int MOST_ARRIVED = 2048, MOST_SPEAKERS = 96;
+    /** What is said or played before its number is known waits this long for it, and is silent after that. */
+    private static final long HELD_NANOS = 500_000_000L;
+    /** What the mod plays itself starts this many blocks late, as with Simple Voice Chat: enough for a slow moment. */
+    static final int LOCAL_DELAY = 5;
     private static final long UNUSED_NANOS = 60_000_000_000L, NO_VOICE_NANOS = 1_000_000_000L;
 
     private record Arrived(int session, VoicePacket.Entry entry) { }
@@ -68,6 +87,20 @@ final class VoicePlayer implements AutoCloseable {
 
     private static final long JUST_NOW = 200_000_000L;
     private final Map<Integer, Played> levels = new ConcurrentHashMap<>();
+    /** What the mod plays itself, by its slot. */
+    private final Map<Integer, Local> locals = new ConcurrentHashMap<>();
+
+    /** Sound the mod has decoded itself: frames on a slider, heard from everywhere. */
+    private static final class Local {
+        final String slider;
+        final ArrayBlockingQueue<short[]> frames = new ArrayBlockingQueue<>(50);
+        volatile long at;
+        Out out;
+
+        Local(String slider) {
+            this.slider = slider;
+        }
+    }
 
     /** A recording of the player's own, for the microphone test. */
     private static final class Own {
@@ -119,9 +152,11 @@ final class VoicePlayer implements AutoCloseable {
         final short[] pcm = new short[VoicePacket.FRAME_SAMPLES];
         final Out out;
         long usedAt;
-        private boolean fresh = true;
-        /** The last frame of theirs, for where it came from and how far it carries. */
+        private boolean fresh = true, known;
+        /** The last frame of theirs, for how far it carries, and where that came from. */
         private VoicePacket.Entry from;
+        private double x, y, z;
+        private final long since = System.nanoTime();
 
         Stream(int id, Speaker.Voice voice) {
             this.id = id;
@@ -138,11 +173,25 @@ final class VoicePlayer implements AutoCloseable {
             from = e;
             jitter.add(e.seq(), e.opus(), now);
             if (e.flat()) out.voice.flat();
-            else out.voice.at(e.x(), e.y(), e.z(), e.range());
+            else {
+                double[] on = e.onEntity() ? game.entity(id) : null;
+                x = on == null ? e.x() : on[0];
+                y = on == null ? e.y() : on[1];
+                z = on == null ? e.z() : on[2];
+                out.voice.at(x, y, z, e.range());
+            }
         }
 
         void fill(long now) {
-            float volume = game.master() * game.volume(id); // together, so what Master takes off isn't cut off first
+            float own = game.volume(id);
+            if (own == Surroundings.UNKNOWN) {
+                if (now - since < HELD_NANOS) return;
+                own = 0;
+            } else if (!known) {
+                known = true;
+                if (game.sound(id)) jitter.least(JitterBuffer.SOUND);
+            }
+            float volume = game.master() * own; // together, so what Master takes off isn't cut off first
             out.voice.gain(Math.min(1, volume)); // the device plays nothing louder than it is
             while (out.wants()) {
                 JitterBuffer.Next next = jitter.next(now);
@@ -154,7 +203,9 @@ final class VoicePlayer implements AutoCloseable {
                 fresh = false;
                 usedAt = now;
                 short[] pcm = decode(next);
-                levels.put(id, new Played(Level.peak(pcm), near(), now));
+                Played played = new Played(Level.peak(pcm), near(), now);
+                levels.put(id, played);
+                if (played.db() > Level.SILENT && played.near() > 0) game.heard(id);
                 if (volume > 1) MicChain.scale(pcm, volume);
                 out.queue(pcm, speaker);
             }
@@ -164,7 +215,7 @@ final class VoicePlayer implements AutoCloseable {
         private float near() {
             float[] ears = game.ears();
             if (from.flat() || ears == null) return 1;
-            double dx = from.x() - ears[0], dy = from.y() - ears[1], dz = from.z() - ears[2];
+            double dx = x - ears[0], dy = y - ears[1], dz = z - ears[2];
             return (float) Math.clamp(1 - Math.sqrt(dx * dx + dy * dy + dz * dz) / Math.max(from.range(), 0.01), 0, 1);
         }
 
@@ -209,6 +260,25 @@ final class VoicePlayer implements AutoCloseable {
         for (VoicePacket.Entry e : entries) if (!arrived.offer(new Arrived(session, e))) return;
     }
 
+    /** A frame the mod decoded itself, on {@code slider}, always the same one for a slot. They are played one after the other. Any thread. */
+    void local(int slot, String slider, short[] frame) {
+        Local l = locals.computeIfAbsent(slot, s -> new Local(slider));
+        l.at = System.nanoTime();
+        l.frames.offer(frame);
+    }
+
+    /** As {@link #level(int)}, of what the mod plays itself on {@code slider}. Any thread. */
+    float localLevel(String slider) {
+        float most = Level.SILENT;
+        for (var l : locals.entrySet()) if (l.getValue().slider.equals(slider)) most = Math.max(most, level(localId(l.getKey())));
+        return most;
+    }
+
+    /** Speakers' numbers are never below 0. */
+    private static int localId(int slot) {
+        return -1 - slot;
+    }
+
     /** Plays {@code frames} to the player alone, then runs {@code done}. Any thread. */
     void playBack(List<short[]> frames, Runnable done) {
         own = new Own(frames, done);
@@ -249,6 +319,10 @@ final class VoicePlayer implements AutoCloseable {
             playing = session;
             streams.values().forEach(s -> s.out.voice.close());
             streams.clear();
+            locals.values().removeIf(l -> {
+                if (l.out != null) l.out.voice.close();
+                return true;
+            });
             levels.clear();
         }
         boolean ready = ready(now);
@@ -275,7 +349,37 @@ final class VoicePlayer implements AutoCloseable {
             levels.remove(s.id);
             return true;
         });
+        locals.forEach((slot, l) -> local(slot, l, now));
         own(now);
+    }
+
+    private void local(int slot, Local l, long now) {
+        if (l.frames.isEmpty() && now - l.at > IDLE_NANOS) {
+            if (l.out != null) l.out.voice.close();
+            l.out = null;
+            locals.remove(slot, l);
+            return;
+        }
+        if (l.out == null) {
+            Speaker.Voice v = speaker.open();
+            if (v == null) {
+                l.frames.clear();
+                return;
+            }
+            l.out = new Out(v);
+        }
+        float volume = game.master() * game.volume(l.slider);
+        l.out.voice.gain(Math.min(1, volume));
+        if (l.frames.isEmpty()) return;
+        // once started it stays this far behind, so a frame that comes late is still in time
+        if (l.out.dry()) for (int i = 0; i < LOCAL_DELAY; i++) l.out.queue(new short[VoicePacket.FRAME_SAMPLES], speaker);
+        while (l.out.voice.room() > 0) {
+            short[] pcm = l.frames.poll();
+            if (pcm == null) return;
+            levels.put(localId(slot), new Played(Level.peak(pcm), 1, now));
+            if (volume > 1) MicChain.scale(pcm = pcm.clone(), volume);
+            l.out.queue(pcm, speaker);
+        }
     }
 
     private void own(long now) {
@@ -308,7 +412,7 @@ final class VoicePlayer implements AutoCloseable {
 
     /** A speaker on the device the player chose, there only while there is something to play. */
     private boolean ready(long now) {
-        boolean needed = !arrived.isEmpty() || own != null || !streams.isEmpty();
+        boolean needed = !arrived.isEmpty() || own != null || !streams.isEmpty() || !locals.isEmpty();
         if (needed) usedAt = now;
         if (speaker != null && speaker.connected() && device.equals(game.device()) && type == game.audioType()
                 && now - usedAt < UNUSED_NANOS) return true;
@@ -323,6 +427,7 @@ final class VoicePlayer implements AutoCloseable {
 
     private void closeSpeaker() {
         streams.clear();
+        locals.clear();
         Own o = own;
         if (o != null) finish(o);
         playingOwn = null;
