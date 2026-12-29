@@ -161,20 +161,22 @@ graphics memory is counted too:
 | And item models | 5.7 GB | 0.58 GB |
 | No pack, to compare | 1.6 GB | |
 
-Loading takes as long as before, and needs as much memory for its short time (8.2 GB here at the highest, 9.7 GB without).
+Loading takes as long as before. The highest point, for a moment while loading, goes from 9.7 to 8.2 GB.
 
 - **Font images** are let go once their letters are measured. The PNG stays, once for all fonts that use it, and is
   decoded again when a letter is drawn for the first time. Copies on the graphics card are kept up to 32 MB together.
 - **Font tables** take what their letters need, not 17 KB per image.
 - **Font textures**: Minecraft gives every font a texture of 256 KB for the box of a missing letter, also when nobody sees
   the font. Fonts share that one, and get their own with their first letter.
-- **Item pictures** are let go once the loading screen is gone, when they are on the graphics card. If something reads one later, it is decoded from its
-  pack again. Blocks keep theirs, because map mods read them while playing.
+- **Item pictures** are on the graphics card once loaded, so their copies in memory are let go when the loading screen is
+  gone. If something reads one later, it is decoded from its pack again. Blocks keep theirs, because map mods read them
+  while playing.
 - **Item models** (26.3 and later) are kept packed, at about a fifth of their size, and unpacked when first drawn. Places
   that name the same model share it. Unpacked ones go again when Java runs short of memory.
 - **Freed memory** goes back to the computer once the loading screen is gone. Minecraft's memory library would keep it.
 
-To compare: `-Dsneakyav.fonts=vanilla`, `-Dsneakyav.sprites=vanilla` and `-Dsneakyav.models=vanilla` in the launcher's Java arguments switch these off.
+To compare: `-Dsneakyav.fonts=vanilla`, `-Dsneakyav.sprites=vanilla` and `-Dsneakyav.models=vanilla` in the launcher's Java arguments switch
+these off.
 
 ## Build
 
