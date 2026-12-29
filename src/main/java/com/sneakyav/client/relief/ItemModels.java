@@ -40,12 +40,15 @@ public final class ItemModels {
         Shared shared = SHARED.get(model);
         if (shared != null) return shared;
         List<BakedQuad> all = PackedQuads.of(quads.all());
-        ItemQuads packed = quads.isEmpty() ? quads : new ItemQuads(all,
-                quads.solid() == quads.all() ? all : PackedQuads.of(quads.solid()),
-                quads.translucent() == quads.all() ? all : PackedQuads.of(quads.translucent()));
+        ItemQuads packed = quads.isEmpty() ? quads : new ItemQuads(all, part(quads.solid(), all), part(quads.translucent(), all));
         shared = new Shared(packed, Suppliers.memoize(() -> CuboidItemModelWrapper.computeExtents(all)), properties);
         Shared other = SHARED.putIfAbsent(model, shared);
         return other == null ? shared : other;
+    }
+
+    /** The solid or the translucent faces, in the order of all: mostly they are all. */
+    private static List<BakedQuad> part(List<BakedQuad> part, List<BakedQuad> all) {
+        return part.size() == all.size() ? all : PackedQuads.of(part);
     }
 
     public static List<ItemTintSource> tints(List<ItemTintSource> tints) {
