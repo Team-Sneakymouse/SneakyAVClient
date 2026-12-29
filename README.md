@@ -11,6 +11,7 @@ to open it.
 - See whether voice chat's icons are showing or hidden, and switch them.
 - Sing karaoke in time with the music.
 - Songs that play often are saved on your computer, so they only download once.
+- Servers with big resource packs need much less memory, with nothing to set.
 - On a slow connection, set a maximum video quality so TVs send you a smaller picture from the start.
 
 ## Installing
