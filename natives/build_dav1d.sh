@@ -46,8 +46,10 @@ mkdir "$S"
 case $PLAT in
   linux-x64) LIB=libdav1d.so.7; strip -o $S/$LIB out-$PLAT/src/libdav1d.so.7.0.0 ;;
   linux-arm64) LIB=libdav1d.so.7; aarch64-linux-gnu-strip -o $S/$LIB out-$PLAT/src/libdav1d.so.7.0.0 ;;
-  windows-*) LIB=dav1d.dll; x86_64-w64-mingw32-strip -o $S/$LIB out-$PLAT/src/libdav1d-7.dll 2>/dev/null \
-             || x86_64-w64-mingw32-strip -o $S/$LIB out-$PLAT/src/dav1d.dll ;;
+  windows-*) LIB=dav1d.dll   # meson's name for it differs (libdav1d-7.dll, libdav1d.dll, dav1d.dll): there must be one
+             BUILT=(out-$PLAT/src/*dav1d*.dll)
+             [ ${#BUILT[@]} = 1 ] && [ -f "${BUILT[0]}" ] || { echo "expected one DLL, got ${BUILT[*]}" >&2; ls out-$PLAT/src >&2; exit 1; }
+             x86_64-w64-mingw32-strip -o $S/$LIB "${BUILT[0]}" ;;
   macos-*) LIB=libdav1d.7.dylib
            cp out-$PLAT/src/$LIB $S/$LIB
            strip -x $S/$LIB
