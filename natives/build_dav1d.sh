@@ -36,7 +36,7 @@ esac
 export MACOSX_DEPLOYMENT_TARGET=12.0   # or it would only load on the builder's macOS and newer
 rm -rf out-$PLAT
 # Decoder only, release, asm on (the C-only build is 4x slower), LTO, no tools/tests/examples.
-meson setup out-$PLAT $SRC "${CROSS[@]}" -Dc_args="-ffile-prefix-map=$PWD=." --buildtype=release -Denable_asm=true -Denable_tools=false \
+meson setup out-$PLAT $SRC ${CROSS[@]+"${CROSS[@]}"} -Dc_args="-ffile-prefix-map=$PWD=." --buildtype=release -Denable_asm=true -Denable_tools=false \
   -Denable_tests=false -Denable_examples=false -Ddefault_library=shared -Db_lto=true >/dev/null
 nice -n 10 ninja -C out-$PLAT -j2 >/dev/null
 # stripped into the build folder, checked, and only then staged under natives/<platform>
