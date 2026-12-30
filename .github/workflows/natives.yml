@@ -1,5 +1,7 @@
 # Builds the video decoder for every system, then runs the mod's tests with it on each of them.
 # The libraries come out as artifacts; natives/fetch.sh gets them for a release build (natives/README.md).
+# GitHub's standard runners are free for public repositories and don't use the team's minutes. Should this repository
+# ever become private, where they would (Macs at the highest rate), the jobs don't run.
 name: Natives
 
 on:
@@ -16,6 +18,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ !github.event.repository.private }}
     strategy:
       fail-fast: false
       matrix:
@@ -47,7 +50,7 @@ jobs:
 
   test:
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !github.event.repository.private }}
     strategy:
       fail-fast: false
       matrix:
