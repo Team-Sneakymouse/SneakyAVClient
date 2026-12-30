@@ -21,12 +21,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Settings: "Item textures". Minecraft puts all item textures on one sheet on the graphics card, whose sizes are powers of
  * two, and keeps the frames of moving ones beside it. For players short of graphics memory textures are halved until the
  * sheet is as small as they chose: those first that suffer least, so small lettering stays readable as long as it can, and
- * none twice. A pack whose sheet is that small already is left alone.
+ * none twice. A pack whose sheet is that small already is left alone. The textures of ModelEngine's models, which are on the
+ * blocks' sheet, are halved only with the smallest size, because many of their faces show just a pixel or two and come out in a
+ * wrong color. No other blocks' textures are.
  */
 public final class ItemTextures {
 
@@ -67,6 +70,15 @@ public final class ItemTextures {
     /** Smaller ones stay: they are many and take little of the sheet, and have no detail to spare. */
     private static final int SMALL = 32 * 32;
 
+    /** ModelEngine's textures. */
+    private static final String MODELS = "modelengine";
+    /** Half of what LoM's models need. The next smaller one has no room for them even when all are halved. */
+    private static final long MODELS_SHEET = 1L << 25;
+    /** Models with a more damaged texture keep it: on a sheet of color swatches every pixel is the color of a whole part. */
+    private static final int MODELS_DAMAGE = 47;
+    /** Blocks far away need the smaller copies of their textures, and one texture of an awkward size takes them from all. */
+    private static final int MIP_LEVELS = 3;
+
     /** What the player wants, from the next loading on. */
     public static volatile Size size = Size.FULL;
     /** What the packs were last loaded with. */
@@ -83,20 +95,40 @@ public final class ItemTextures {
     /** The items' sheet is about to be made of {@code sprites}. */
     public static void loading(List<SpriteContents> sprites, int largest, int mipLevel) {
         Size size = loaded = ItemTextures.size;
-        if (size == Size.FULL) return;
-        if (fits(sprites, Set.of(), size, largest, mipLevel)) return;
+        if (size != Size.FULL) shrink("Item", sprites, sprite -> true, 64, size.sheet, largest, mipLevel);
+    }
+
+    /** The blocks' sheet, with the models, is about to be made of {@code sprites}. */
+    public static void loadingBlocks(List<SpriteContents> sprites, int largest, int mipLevel) {
+        Size size = loaded = ItemTextures.size;
+        if (size != Size.SMALLEST) return;
+        int even = 1 << mipLevel;
+        for (SpriteContents sprite : sprites) even = Math.min(even, Halves.even(sprite.width(), sprite.height()));
+        int keep = Math.min(even, 1 << MIP_LEVELS);
+        shrink("Model", sprites, sprite -> model(sprite) && Halves.even(sprite.width(), sprite.height()) >= 2 * keep, MODELS_DAMAGE, MODELS_SHEET, largest, mipLevel);
+    }
+
+    /** Whether it is one of ModelEngine's, which nothing but its models uses. */
+    public static boolean model(SpriteContents sprite) {
+        return sprite.name().getNamespace().equals(MODELS);
+    }
+
+    /** Halves those of {@code sprites} that {@code may} be, up to {@code worst} damage, until they fit on {@code sheet} pixels. */
+    private static void shrink(String what, List<SpriteContents> sprites, Predicate<SpriteContents> may, int worst, long sheet, int largest, int mipLevel) {
+        if (fits(sprites, Set.of(), sheet, largest, mipLevel)) return;
         // a mod may give several textures one picture: closing it for one would take it from the others
         Map<NativeImage, Integer> uses = new IdentityHashMap<>();
         for (SpriteContents sprite : sprites) uses.merge(image(sprite), 1, Integer::sum);
-        List<SpriteContents> candidates = sprites.parallelStream().filter(sprite -> candidate(sprite) && uses.get(image(sprite)) == 1)
+        List<SpriteContents> candidates = sprites.parallelStream().filter(sprite -> may.test(sprite) && candidate(sprite) && uses.get(image(sprite)) == 1)
                 .map(sprite -> new Candidate(sprite, damage(sprite), pixels(sprite)))
+                .filter(candidate -> candidate.damage <= worst)
                 .sorted(Comparator.comparingInt(Candidate::damage).thenComparing(Comparator.comparingLong(Candidate::pixels).reversed())
                         .thenComparing(candidate -> candidate.sprite.name()))
                 .map(Candidate::sprite).toList();
-        int count = Halves.count(candidates, ItemTextures::area, sprites.stream().mapToLong(ItemTextures::area).sum(), size.sheet,
-                halved -> fits(sprites, new HashSet<>(candidates.subList(0, halved)), size, largest, mipLevel));
+        int count = Halves.count(candidates, ItemTextures::area, sprites.stream().mapToLong(ItemTextures::area).sum(), sheet,
+                halved -> fits(sprites, new HashSet<>(candidates.subList(0, halved)), sheet, largest, mipLevel));
         candidates.subList(0, count).parallelStream().forEach(ItemTextures::halve);
-        LOG.info("Item textures: halved {} of {}", count, sprites.size());
+        LOG.info("{} textures: halved {} of {}", what, count, sprites.size());
     }
 
     private record Candidate(SpriteContents sprite, int damage, long pixels) {
@@ -131,20 +163,23 @@ public final class ItemTextures {
     }
 
     /** Puts the sheet together as Minecraft will, to see how large it gets. */
-    private static boolean fits(List<SpriteContents> sprites, Set<SpriteContents> halved, Size size, int largest, int mipLevel) {
+    private static boolean fits(List<SpriteContents> sprites, Set<SpriteContents> halved, long sheet, int largest, int mipLevel) {
         Options options = Minecraft.getInstance().options;
         int anisotropy = options.textureFiltering().get() == TextureFilteringMethod.ANISOTROPIC ? options.maxAnisotropyBit().get() : 0;
-        Stitcher<Entry> stitcher = new Stitcher<>(largest, largest, mipLevel, anisotropy);
-        for (SpriteContents sprite : sprites) {
+        List<Entry> entries = sprites.stream().map(sprite -> {
             int by = halved.contains(sprite) ? 2 : 1;
-            stitcher.registerSprite(new Entry(sprite.name(), sprite.width() / by, sprite.height() / by));
-        }
+            return new Entry(sprite.name(), sprite.width() / by, sprite.height() / by);
+        }).toList();
+        int even = 1 << mipLevel;
+        for (Entry entry : entries) even = Math.min(even, Halves.even(entry.width, entry.height));
+        Stitcher<Entry> stitcher = new Stitcher<>(largest, largest, Integer.numberOfTrailingZeros(even), anisotropy);
+        entries.forEach(stitcher::registerSprite);
         try {
             stitcher.stitch();
         } catch (StitcherException e) {
             return false;
         }
-        return (long) stitcher.getWidth() * stitcher.getHeight() <= size.sheet;
+        return (long) stitcher.getWidth() * stitcher.getHeight() <= sheet;
     }
 
     private record Entry(Identifier name, int width, int height) implements Stitcher.Entry {

@@ -34,6 +34,13 @@ class HalvesTest {
     }
 
     @Test
+    void howOftenBothSidesCanBeHalved() {
+        assertEquals(16, Halves.even(240, 224));
+        assertEquals(2, Halves.even(256, 202));
+        assertEquals(1, Halves.even(17, 32));
+    }
+
+    @Test
     void thinLettersSufferAndThickOnesDont() {
         int[] thin = new int[64 * 64], thick = new int[64 * 64], label = new int[64 * 64];
         for (int i = 0; i < thin.length; i++) {

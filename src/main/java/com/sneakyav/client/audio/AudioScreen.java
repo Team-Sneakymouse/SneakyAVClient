@@ -269,7 +269,7 @@ final class AudioScreen extends Screen {
             Config.itemTextures(ItemTextures.size.next());
             b.setMessage(Component.literal(texturesLabel()));
         }).tooltip(Tooltip.create(Component.literal(
-                "For computers short of graphics memory. Many item textures lose half their detail. With Smallest, some small text on items and menus gets hard to read. The packs load again when you close this menu."))).build();
+                "For computers short of graphics memory. Many item textures lose half their detail. With Smallest, some small text on items and menus gets hard to read, and creatures, vehicles and other models look rougher, with some wrong colors. The packs load again when you close this menu."))).build();
         wide(rows, textures);
     }
 

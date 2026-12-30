@@ -31,6 +31,11 @@ final class Halves {
         }
     }
 
+    /** The largest power of two that divides both. */
+    static int even(int width, int height) {
+        return Integer.lowestOneBit(width | height);
+    }
+
     /** A patch is this many pixels of the half picture wide and high. */
     private static final int PATCH = 8;
     /** Four pixels this far apart, on average and in their most different color, become one that looks like none of them. */

@@ -1,15 +1,18 @@
 package com.sneakyav.client.relief;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.sneakyav.client.relief.mixin.SpriteContentsAccessor;
+import net.minecraft.client.renderer.texture.MipmapGenerator;
+import net.minecraft.client.renderer.texture.SpriteContents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 
 /**
- * Item pictures only until they are on the graphics card. Minecraft keeps the decoded image of every sprite for as long
- * as the packs are loaded, though it reads them only while it makes the models, before. Here they are let go then. An
- * image that is read later all the same, by another mod for example, is decoded from its pack again and stays.
+ * Pictures of items and of ModelEngine's models only until they are on the graphics card. Minecraft keeps the decoded image
+ * of every sprite for as long as the packs are loaded, though it reads them only while it makes the models, before. Here
+ * they are let go then. An image that is read later all the same, by another mod for example, is decoded from its pack again and stays.
  */
 public final class SpriteImages {
     /** Off with -Dsneakyav.sprites=vanilla, to compare. */
@@ -33,6 +36,36 @@ public final class SpriteImages {
     }
 
     private SpriteImages() {
+    }
+
+    /** Lets go of the picture and its smaller copies, which are made again from it. */
+    public static void release(SpriteContents sprite) {
+        SpriteContentsAccessor contents = (SpriteContentsAccessor) sprite;
+        Releasable picture = (Releasable) (Object) contents.sneakyavclient$image();
+        Origin origin = picture.sneakyavclient$origin();
+        if (origin == null) return;
+        NativeImage[] levels = contents.sneakyavclient$mipLevels();
+        for (int i = 1; i < levels.length; i++) {
+            int level = i;
+            Releasable smaller = (Releasable) (Object) levels[i];
+            smaller.sneakyavclient$origin(() -> smaller(sprite, origin, level));
+            smaller.sneakyavclient$release();
+        }
+        picture.sneakyavclient$release();
+    }
+
+    private static NativeImage smaller(SpriteContents sprite, Origin origin, int level) throws IOException {
+        SpriteContentsAccessor contents = (SpriteContentsAccessor) sprite;
+        NativeImage[] levels = {origin.read()};
+        try {
+            levels = MipmapGenerator.generateMipLevels(sprite.name(), levels, level, contents.sneakyavclient$mipmapStrategy(),
+                    contents.sneakyavclient$alphaCutoffBias(), sprite.transparency());
+            NativeImage smaller = levels[level];
+            levels[level] = null;
+            return smaller;
+        } finally {
+            for (NativeImage image : levels) if (image != null) image.close();
+        }
     }
 
     /** What {@code origin} holds, for an image of this size; a clear one if it can't be read or has changed. */

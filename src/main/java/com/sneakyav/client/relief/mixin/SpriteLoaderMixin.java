@@ -28,5 +28,6 @@ abstract class SpriteLoaderMixin {
     @Inject(method = "stitch", at = @At("HEAD"))
     private void sneakyavclient$stitch(List<SpriteContents> sprites, int mipLevel, Executor executor, CallbackInfoReturnable<?> cir) {
         if (location.equals(TextureAtlas.LOCATION_ITEMS)) ItemTextures.loading(sprites, maxSupportedTextureSize, mipLevel);
+        if (location.equals(TextureAtlas.LOCATION_BLOCKS)) ItemTextures.loadingBlocks(sprites, maxSupportedTextureSize, mipLevel);
     }
 }

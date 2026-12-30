@@ -3,7 +3,9 @@ package com.sneakyav.client.relief;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.system.jemalloc.JEmalloc;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -18,15 +20,15 @@ public final class FreedMemory {
     private static final List<Runnable> ALWAYS = new CopyOnWriteArrayList<>();
 
     /** Render thread. */
-    private static Runnable release;
+    private static final Map<Object, Runnable> RELEASE = new LinkedHashMap<>();
     private static int waited;
 
     private FreedMemory() {
     }
 
-    /** Packs are being loaded; {@code then} frees what is not needed once all mods are done with it. */
-    public static void loaded(Runnable then) {
-        release = then;
+    /** Packs are being loaded; {@code then} frees what of {@code what} is not needed once all mods are done with it. */
+    public static void loaded(Object what, Runnable then) {
+        RELEASE.put(what, then);
         waited = 0;
     }
 
@@ -37,9 +39,9 @@ public final class FreedMemory {
 
     /** Every tick. */
     public static void tick(Minecraft client) {
-        if (release == null || client.gui.overlay() != null || ++waited < WAIT) return;
-        release.run();
-        release = null;
+        if (RELEASE.isEmpty() || client.gui.overlay() != null || ++waited < WAIT) return;
+        RELEASE.values().forEach(Runnable::run);
+        RELEASE.clear();
         ALWAYS.forEach(Runnable::run);
         Thread.ofPlatform().daemon().name("SneakyAV freed memory").start(() -> {
             try {
