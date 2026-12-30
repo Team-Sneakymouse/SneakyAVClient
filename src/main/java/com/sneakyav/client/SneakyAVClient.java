@@ -1,13 +1,16 @@
 package com.sneakyav.client;
 
+import com.sneakyav.client.audio.Config;
 import com.sneakyav.client.core.Warn;
 import com.sneakyav.client.core.ClockSync;
+import com.sneakyav.client.model.ModelLink;
 import com.sneakyav.client.net.Payloads;
 import com.sneakyav.client.video.VideoModule;
 import com.sneakyav.client.voice.VoiceClient;
 import com.sneakyav.client.voice.VoiceKeys;
 import com.sneakyav.protocol.AvProtocol;
 import com.sneakyav.protocol.CoreMessage;
+import com.sneakyav.protocol.ModelMessage;
 import com.sneakyav.protocol.VideoMessage;
 import com.sneakyav.protocol.VoiceMessage;
 import net.fabricmc.api.ClientModInitializer;
@@ -33,13 +36,14 @@ import java.util.List;
 /**
  * Client half of SneakyAV. One handshake for every module: when the server shows it listens on sneakyav:core, the
  * mod sends HELLO with one entry per module it can run; WELCOME says which ones the server turned on. Then the clock
- * sync starts, and each module handles its own channel. Video and voice are modules.
+ * sync starts, and each module handles its own channel. Video, voice and models are modules.
  */
 public final class SneakyAVClient implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("SneakyAV");
 
     static final ClockSync CLOCK = new ClockSync();
     static VideoModule video;
+    static ModelLink models;
     /** Whether the last WELCOME turned voice on; without it the server's voice messages are ignored. */
     private static boolean voiceOn;
     private static volatile boolean helloSent;
@@ -56,12 +60,23 @@ public final class SneakyAVClient implements ClientModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Video.TYPE, Payloads.Video.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.Voice.TYPE, Payloads.Voice.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Voice.TYPE, Payloads.Voice.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(Payloads.Models.TYPE, Payloads.Models.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(Payloads.Models.TYPE, Payloads.Models.CODEC);
         VoiceKeys.register();
         VoiceIcon.register();
 
         video = new VideoModule(CLOCK, m -> send(new Payloads.Video(m.encode())), SneakyAVClient::sendCore, SneakyAVClient::connectedHost);
         video.init(FabricLoader.getInstance().getGameDir().resolve("sneakyav").resolve("natives"));
 
+        models = new ModelLink(FabricLoader.getInstance().getGameDir().resolve("sneakyav").resolve("models"), VideoModule.ALLOWED_HOSTS, m -> send(new Payloads.Models(m.encode())));
+        ClientPlayNetworking.registerGlobalReceiver(Payloads.Models.TYPE, (payload, ctx) -> {
+            try {
+                ModelMessage m = ModelMessage.decode(payload.data());
+                if (m != null) models.received(m);
+            } catch (Exception e) {
+                LOG.debug("SneakyAV: dropped a malformed model message: {}", e.toString());
+            }
+        });
         ClientPlayNetworking.registerGlobalReceiver(Payloads.Core.TYPE, (payload, ctx) -> receiveCore(payload));
         ClientPlayNetworking.registerGlobalReceiver(Payloads.Video.TYPE, (payload, ctx) -> {
             try {
@@ -106,14 +121,21 @@ public final class SneakyAVClient implements ClientModInitializer {
             dimension = now;
         });
 
-        ClientTickEvents.END_CLIENT_TICK.register(client -> video.tick());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            video.tick();
+            models.setWanted(Config.creatures);
+            models.tick();
+        });
         LevelExtractionEvents.END_EXTRACTION.register(ctx -> {
             var cam = ctx.levelState().cameraRenderState;
             Minecraft mc = Minecraft.getInstance();
             video.frame(cam.pos, cam.cullFrustum, mc.options.fov().get(), mc.getWindow().getHeight());
         });
-        LevelRenderEvents.COLLECT_SUBMITS.register(ctx ->
-                video.submit(ctx.submitNodeCollector(), ctx.poseStack(), ctx.levelState().cameraRenderState.pos));
+        LevelRenderEvents.COLLECT_SUBMITS.register(ctx -> {
+            var camera = ctx.levelState().cameraRenderState;
+            video.submit(ctx.submitNodeCollector(), ctx.poseStack(), camera.pos);
+            models.submit(ctx.submitNodeCollector(), ctx.poseStack(), camera.pos, camera.cullFrustum);
+        });
     }
 
     /** HELLO, once per session; marked sent only once it really went out (else the next chance tries again). */
@@ -123,6 +145,7 @@ public final class SneakyAVClient implements ClientModInitializer {
         CoreMessage.Module v = video.handshake();
         if (v != null) modules.add(v);
         modules.add(new CoreMessage.Module(VoiceMessage.MODULE, VoiceMessage.VERSION, 0, List.of()));
+        modules.add(new CoreMessage.Module(ModelMessage.MODULE, ModelMessage.VERSION, 0, List.of()));
         String version = FabricLoader.getInstance().getModContainer("sneakyavclient")
                 .map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?");
         helloSent = send(new Payloads.Core(new CoreMessage.Hello(AvProtocol.VERSION, version, modules).encode()));
@@ -140,6 +163,8 @@ public final class SneakyAVClient implements ClientModInitializer {
                     CoreMessage.Module voice = w.protocol() == AvProtocol.VERSION ? w.module(VoiceMessage.MODULE) : null;
                     voiceOn = voice != null && voice.version() == VoiceMessage.VERSION;
                     if (!voiceOn) VoiceClient.get().disconnected();
+                    CoreMessage.Module model = w.protocol() == AvProtocol.VERSION ? w.module(ModelMessage.MODULE) : null;
+                    models.setEnabled(model != null && model.version() == ModelMessage.VERSION);
                     Warn.info(LOG, "welcome", "SneakyAV: server {} (protocol {}) turned on {}", Warn.text(w.serverVersion()),
                             w.protocol(), Warn.text(w.modules().stream().map(m -> m.id() + " " + m.version()).toList()));
                     if (w.protocol() == AvProtocol.VERSION) startClock();
@@ -208,6 +233,7 @@ public final class SneakyAVClient implements ClientModInitializer {
         if (t != null) t.interrupt();
         CLOCK.reset();
         video.setEnabled(false);
+        models.setEnabled(false);
         voiceOn = false;
         VoiceClient.get().disconnected();
     }

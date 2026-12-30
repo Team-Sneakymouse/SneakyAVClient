@@ -22,9 +22,13 @@ public final class Config {
 
     public static volatile int karaokeLatencyMs = 160; // voice chat's 100 ms start buffer + our 40 ms lead + about 20 ms of device output
 
+    /** Whether the mod downloads and draws the server's creatures, or the server sends their parts as for players without it. */
+    public static volatile boolean creatures = true;
+
     private static final String COMMENT = "SneakyAVClient: karaoke-latency-ms = your audio output latency, used to line vocals up with the track;"
             + " max-video-lines = the sharpest video screens send you (0 = source, or 1080, 720, 480, 360);"
-            + " item-textures = full, smaller or smallest, for less graphics memory";
+            + " item-textures = full, smaller or smallest, for less graphics memory;"
+            + " download-creatures = true or false: creatures are downloaded once, or sent by the server all the time";
 
     /** Folders searched for songs before downloading them: config/sneakyavclient-music-folders.txt. */
     public static List<Path> musicFolders = List.of();
@@ -79,6 +83,8 @@ public final class Config {
             props.setProperty("max-video-lines", Integer.toString(maxVideoLines));
             ItemTextures.size = ItemTextures.Size.of(props.getProperty("item-textures", ""));
             props.setProperty("item-textures", ItemTextures.size.id());
+            creatures = !"false".equals(props.getProperty("download-creatures", "").trim());
+            props.setProperty("download-creatures", Boolean.toString(creatures));
             karaokeLatencyMs = Integer.parseInt(props.getProperty("karaoke-latency-ms", "160").trim());
             props.setProperty("karaoke-latency-ms", Integer.toString(karaokeLatencyMs));
             store(file, props);
@@ -171,6 +177,19 @@ public final class Config {
         Properties props = read(file);
         props.setProperty("item-textures", size.id());
         store(file, props);
+    }
+
+    /** Sets and saves whether creatures are downloaded; the next tick puts it in effect. */
+    static void creatures(boolean download) {
+        creatures = download;
+        try {
+            Path file = propertiesFile();
+            Properties props = read(file);
+            props.setProperty("download-creatures", Boolean.toString(download));
+            store(file, props);
+        } catch (IOException e) {
+            AudioModule.LOGGER.warn("Could not save whether creatures are downloaded: {}", e.toString());
+        }
     }
 
     static void storeMaxVideoLines(Path file, int lines) throws IOException {

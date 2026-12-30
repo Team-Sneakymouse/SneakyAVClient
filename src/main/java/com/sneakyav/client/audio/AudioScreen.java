@@ -171,6 +171,10 @@ final class AudioScreen extends Screen {
         return "Item textures: " + ItemTextures.size.label();
     }
 
+    private static String creaturesLabel() {
+        return "Download creatures: " + (Config.creatures ? "On" : "Off");
+    }
+
     private static Button button(String label, Runnable press) {
         return Button.builder(Component.literal(label), b -> press.run()).build();
     }
@@ -271,6 +275,12 @@ final class AudioScreen extends Screen {
         }).tooltip(Tooltip.create(Component.literal(
                 "For computers short of graphics memory. Many item textures lose half their detail. With Smallest, some small text on items and menus gets hard to read, and creatures, vehicles and other models look rougher, with some wrong colors. The packs load again when you close this menu."))).build();
         wide(rows, textures);
+        Button creatures = Button.builder(Component.literal(creaturesLabel()), b -> {
+            Config.creatures(!Config.creatures);
+            b.setMessage(Component.literal(creaturesLabel()));
+        }).tooltip(Tooltip.create(Component.literal(
+                "On: creatures and other animated models are downloaded once and your computer moves them, which needs far less internet. Turn it off if one looks wrong. The server then sends their movements as before."))).build();
+        wide(rows, creatures);
     }
 
     /** A button for one of voice chat's screens. */

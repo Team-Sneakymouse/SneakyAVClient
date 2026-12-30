@@ -217,6 +217,22 @@ The packs load again when the menu closes.
 To compare: `-Dsneakyav.fonts=vanilla`, `-Dsneakyav.sprites=vanilla` and `-Dsneakyav.models=vanilla` in the launcher's Java arguments switch
 these off.
 
+## Creatures
+
+On a server with SneakyAV the mod draws ModelEngine's creatures itself (26.4 only, `client/model`, channel `sneakyav:models`). The server
+sends each model once and then only what a creature plays, instead of every part's place 20 times a second.
+
+- The server offers a model by its hash when a creature that has it is near. `ModelLibrary` looks in memory, then on disk
+  (`ModelStore`, at most 640 MB, the longest unused go first), then downloads it (`ModelSource`), then asks for it through the game connection.
+  Everything is checked against its hash. Only once it is ready does the mod say so, and until then the server sends ModelEngine's parts.
+- Downloads come only from the resource packs' host over HTTPS, or a host in `-Dsneakyav.allowedHosts=`. After three without an answer
+  the rest of that session goes through the game connection.
+- In memory models take at most 384 MB. One not used for 2 minutes goes when space gets short, and the server is told.
+- Each creature is drawn at an entity the server names, in place of what that entity shows (`Creature`), so it moves with whatever carries it.
+  `Pose` works out the bones for the frame being drawn, from the same animations ModelEngine plays.
+- If a creature can't be drawn, the mod says so and gets ModelEngine's parts back.
+- Settings, "Download creatures: Off" goes back to ModelEngine's parts for all of them.
+
 ## Build
 
 Java 25:

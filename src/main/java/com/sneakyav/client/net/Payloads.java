@@ -57,6 +57,18 @@ public final class Payloads {
         }
     }
 
+    public record Models(byte[] data) implements CustomPacketPayload {
+        public static final Type<Models> TYPE = new Type<>(Identifier.fromNamespaceAndPath(AvProtocol.NAMESPACE, "models"));
+        public static final StreamCodec<FriendlyByteBuf, Models> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeBytes(p.data()),
+                buf -> new Models(read(buf, AvProtocol.MAX_SERVER_PAYLOAD)));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     /** The payload's bytes, or none (a message both sides drop) if it is over {@code max}: checked before copying. */
     private static byte[] read(FriendlyByteBuf buf, int max) {
         int n = buf.readableBytes();

@@ -22,6 +22,7 @@ import java.util.List;
  *   <li>{@value #CORE}: handshake (HELLO / WELCOME with one capability entry per module), clock sync, status.</li>
  *   <li>{@value #VIDEO}: screens, playback, media pushed through the game connection.</li>
  *   <li>{@value #VOICE}: voice chat's setup, and its packets when UDP doesn't get through.</li>
+ *   <li>{@value #MODELS}: ModelEngine's creatures, which the mod downloads once and draws itself.</li>
  *   <li>later {@code sneakyav:audio}: cached-file playback. It joins the handshake as one more module.</li>
  * </ul>
  */
@@ -32,6 +33,7 @@ public final class AvProtocol {
     public static final String CORE = NAMESPACE + ":core";
     public static final String VIDEO = NAMESPACE + ":video";
     public static final String VOICE = NAMESPACE + ":voice";
+    public static final String MODELS = NAMESPACE + ":models";
 
     /** Version of the core channel. A module carries its own version in the handshake. */
     public static final int VERSION = 1;

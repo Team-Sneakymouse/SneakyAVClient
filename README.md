@@ -9,6 +9,7 @@ to open it.
 - On servers with SneakyAV: voice chat built in, with background noise removal, a volume for each player,
   and a microphone test that plays back how you sound. Walls muffle voices, and large halls echo.
 - See whether voice chat's icons are showing or hidden, and switch them.
+- On servers with SneakyAV: animals and other creatures download once and then need far less of your connection.
 - Sing karaoke in time with the music.
 - Songs that play often are saved on your computer, so they only download once.
 - Servers with big resource packs need much less memory, with nothing to set.

@@ -45,7 +45,39 @@ class ProtocolVectorsTest {
         m.put("mark", new VideoMessage.Mark(0x0102030405060708L).encode());
         m.put("ack", new VideoMessage.Ack(0x0102030405060708L, 65536, 0x1112131415161718L).encode());
         m.put("transport_failed", new VideoMessage.TransportFailed(7, VideoMessage.TRANSPORT_HTTP, "HTTP 403", 0x0A0B0C0D).encode());
+        String hash = "0123456789abcdef".repeat(4);
+        ModelMessage.Angles angles = new ModelMessage.Angles((byte) -64, (byte) 5, (byte) -6);
+        ModelMessage.Appearance look = new ModelMessage.Appearance(4711, 0.5f, -1.25f, 2, 1.5f, 0xFFAA00,
+                List.of(new ModelMessage.Change(3, 0xFFFFFF, -1, null), new ModelMessage.Change(4, 0x102030, 2, "ff".repeat(32))));
+        Playing playing = new Playing(9);
+        playing.phase = Playing.Phase.OUT;
+        playing.time = 0.75f;
+        playing.speed = -1;
+        playing.in = 1;
+        playing.out = 0.25f;
+        playing.inSeconds = 0.1f;
+        playing.outSeconds = 0.4f;
+        playing.overrides = true;
+        m.put("model_source", new ModelMessage.Source("https://example.com/models/").encode());
+        m.put("model_offer", new ModelMessage.Offer(hash).encode());
+        m.put("model_want", new ModelMessage.Want(hash).encode());
+        m.put("model_file", new ModelMessage.File(hash, new byte[]{1, 2, 3}).encode());
+        m.put("model_have", new ModelMessage.Have(hash).encode());
+        m.put("model_gone", new ModelMessage.Gone(hash).encode());
+        m.put("model_show", new ModelMessage.Show(4712, hash, angles, look, List.of(playing)).encode());
+        m.put("model_state", new ModelMessage.State(4712, List.of(playing, playing)).encode());
+        m.put("model_turn", new ModelMessage.Turn(4712, angles).encode());
+        m.put("model_look", new ModelMessage.Look(4712, look).encode());
+        m.put("model_hide", new ModelMessage.Hide(4712).encode());
+        m.put("model_cant", new ModelMessage.Cant(4712).encode());
+        m.put("model_active", new ModelMessage.Active(true).encode());
         return m;
+    }
+
+    private static byte[] again(String name, byte[] bytes) throws IOException {
+        if (name.startsWith("model_")) return ModelMessage.decode(bytes).encode();
+        boolean core = List.of("hello", "welcome", "ping", "pong", "status", "reset").contains(name);
+        return core ? CoreMessage.decode(bytes).encode() : VideoMessage.decode(bytes).encode();
     }
 
     static Map<String, String> vectors() throws IOException {
@@ -102,10 +134,7 @@ class ProtocolVectorsTest {
     void everyMessageDecodesToItself() throws IOException {
         for (Map.Entry<String, byte[]> e : samples().entrySet()) {
             byte[] bytes = e.getValue();
-            boolean core = List.of("hello", "welcome", "ping", "pong", "status", "reset").contains(e.getKey());
-            Object decoded = core ? CoreMessage.decode(bytes) : VideoMessage.decode(bytes);
-            assertNotNull(decoded, e.getKey());
-            byte[] again = core ? ((CoreMessage) decoded).encode() : ((VideoMessage) decoded).encode();
+            byte[] again = again(e.getKey(), bytes);
             assertArrayEquals(bytes, again, e.getKey());
         }
         VideoMessage.Play play = (VideoMessage.Play) VideoMessage.decode(samples().get("play"));
@@ -130,9 +159,30 @@ class ProtocolVectorsTest {
     }
 
     @Test
+    void malformedModelMessagesAreRefused() throws IOException {
+        for (Map.Entry<String, byte[]> e : samples().entrySet()) {
+            if (!e.getKey().startsWith("model_")) continue;
+            byte[] bytes = e.getValue();
+            assertThrows(IOException.class, () -> ModelMessage.decode(java.util.Arrays.copyOf(bytes, bytes.length - 1)), e.getKey());
+            assertThrows(IOException.class, () -> ModelMessage.decode(java.util.Arrays.copyOf(bytes, bytes.length + 1)), e.getKey());
+        }
+        ModelMessage.Appearance nowhere = new ModelMessage.Appearance(1, Float.NaN, 0, 0, 1, 0, List.of());
+        assertThrows(IOException.class, () -> ModelMessage.decode(new ModelMessage.Look(1, nowhere).encode()));
+        assertThrows(IOException.class, () -> ModelMessage.decode(new ModelMessage.State(1, java.util.Collections.nCopies(65, playing())).encode()));
+        assertThrows(IOException.class, () -> ModelMessage.decode(new ModelMessage.Source("x".repeat(257)).encode()));
+    }
+
+    private static Playing playing() {
+        Playing p = new Playing(0);
+        p.phase = Playing.Phase.PLAY;
+        return p;
+    }
+
+    @Test
     void unknownTypesAreIgnored() throws IOException {
         assertNull(CoreMessage.decode(new byte[]{(byte) 200, 1, 2}));
         assertNull(VideoMessage.decode(new byte[]{(byte) 200}));
+        assertNull(ModelMessage.decode(new byte[]{(byte) 200}));
     }
 
     @Test
