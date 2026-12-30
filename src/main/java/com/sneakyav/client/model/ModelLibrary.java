@@ -38,6 +38,7 @@ import java.util.zip.Inflater;
  */
 final class ModelLibrary {
     private static final Logger LOG = LoggerFactory.getLogger("SneakyAV");
+    private static final int IHDR = 0x49484452, PLTE = 0x504C5445, IDAT = 0x49444154, IEND = 0x49454E44;
     private static final int HASH = 2 * ModelMessage.HASH_BYTES;
     private static final int MAX_SIDE = 4096, MAX_ASKED = 8, MAX_MODELS = 1024;
     /** Of one server's models and pictures together, unpacked. */
@@ -93,6 +94,8 @@ final class ModelLibrary {
     private final Set<String> asked = new HashSet<>();
     /** Those of them the server was asked for. */
     private final Set<String> fromServer = new HashSet<>();
+    /** Pictures that can't be used, by {@link Texture#key()}. */
+    private final Set<String> broken = new HashSet<>();
     private ModelSource source;
     private long ticks;
     /** Changes with every server, so nothing read for the last one arrives at this one. */
@@ -110,6 +113,7 @@ final class ModelLibrary {
         wanted.clear();
         asked.clear();
         fromServer.clear();
+        broken.clear();
         source = null;
         List.copyOf(pictures.keySet()).forEach(this::release);
         room = new AtomicLong(MAX_MEMORY);
@@ -163,6 +167,7 @@ final class ModelLibrary {
 
     /** The models that need it won't be ready: what they already have goes. They stay known, so they aren't tried again. */
     private void failed(String key) {
+        broken.add(key);
         for (Model model : models.values()) {
             if (model.ready || model.missing == null || !model.missing.contains(key)) continue;
             room.addAndGet(model.bytes);
@@ -336,22 +341,26 @@ final class ModelLibrary {
         }
     }
 
-    /** Whether its pixels unpack to at most {@code most} bytes: what reads it doesn't look before it makes room for them. */
+    /**
+     * Whether its pixels unpack to at most {@code most} bytes: what reads it doesn't look before it makes room for them.
+     * No also for one that could be read another way than here.
+     */
     static boolean fits(ByteBuffer png, long most) {
         Inflater inflater = new Inflater();
         try {
             byte[] out = new byte[1 << 16];
             long all = 0;
             for (int at = 8; at + 12 <= png.capacity(); ) {
-                int length = png.getInt(at);
-                if (length < 0 || length > png.capacity() - at - 12) return false;
-                if (png.getInt(at + 4) == 0x49444154) { // IDAT
+                int length = png.getInt(at), type = png.getInt(at + 4);
+                if (length < 0 || length > png.capacity() - at - 12 || (type == IHDR) != (at == 8)) return false;
+                if (type == IEND) return inflater.finished();
+                if (type == IDAT) {
                     inflater.setInput(png.slice(at + 8, length));
                     for (int n; (n = inflater.inflate(out)) > 0; ) if ((all += n) > most) return false;
-                }
+                } else if (type != IHDR && type != PLTE && (type >> 29 & 1) == 0) return false; // one that changes how it is read
                 at += length + 12;
             }
-            return true;
+            return false;
         } catch (DataFormatException e) {
             return false;
         } finally {
@@ -396,6 +405,11 @@ final class ModelLibrary {
             model.bytes = unpacked.bytes;
             model.missing = new HashSet<>();
             for (Texture t : file.textures()) if (!pictures.containsKey(t.key())) model.missing.add(t.key());
+            String bad = model.missing.stream().filter(broken::contains).findAny().orElse(null);
+            if (bad != null) {
+                failed(bad);
+                return;
+            }
             for (Texture t : file.textures()) if (model.missing.contains(t.key())) load(t.key(), t);
         } else if (unpacked.made instanceof Strip strip) {
             try (NativeImage image = strip.image) {

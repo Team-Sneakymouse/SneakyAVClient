@@ -285,6 +285,10 @@ class ModelTest {
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", bytes);
         assertTrue(ModelLibrary.fits(java.nio.ByteBuffer.wrap(bytes.toByteArray()), 64 * (64 * 4 + 1)));
         assertFalse(ModelLibrary.fits(java.nio.ByteBuffer.wrap(bytes.toByteArray()), 64 * 64 * 4));
+        byte[] odd = bytes.toByteArray();
+        System.arraycopy("CgBI".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, odd, 12, 4);
+        assertFalse(ModelLibrary.fits(java.nio.ByteBuffer.wrap(odd), 1 << 20));
+        assertFalse(ModelLibrary.fits(java.nio.ByteBuffer.wrap(Arrays.copyOf(bytes.toByteArray(), bytes.size() - 12)), 1 << 20)); // cut short
     }
 
     @Test
