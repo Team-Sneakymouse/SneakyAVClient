@@ -1,0 +1,49 @@
+package com.sneakyav.client.relief.sheet.mixin;
+
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import net.minecraft.client.renderer.texture.SpriteContents;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.resources.Identifier;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
+import org.spongepowered.asm.mixin.gen.Invoker;
+
+import java.util.List;
+import java.util.Map;
+
+@Mixin(TextureAtlas.class)
+public interface TextureAtlasAccessor {
+
+    @Accessor("texturesByName")
+    void sneakyavclient$names(Map<Identifier, TextureAtlasSprite> sprites);
+
+    @Accessor("sprites")
+    void sneakyavclient$sprites(List<TextureAtlasSprite> sprites);
+
+    @Accessor("sprites")
+    List<TextureAtlasSprite> sneakyavclient$sprites();
+
+    @Accessor("missingSprite")
+    void sneakyavclient$missing(TextureAtlasSprite sprite);
+
+    @Accessor("animatedTexturesStates")
+    void sneakyavclient$animations(List<SpriteContents.AnimationState> animations);
+
+    @Accessor("texture")
+    TextureResources sneakyavclient$texture();
+
+    @Accessor("mipViews")
+    GpuTextureView[] sneakyavclient$views();
+
+    @Accessor("textureManager")
+    TextureManager sneakyavclient$textures();
+
+    @Invoker("createTexture")
+    void sneakyavclient$create(int width, int height, int mipLevel);
+
+    @Invoker("uploadAnimationFrames")
+    void sneakyavclient$draw();
+}

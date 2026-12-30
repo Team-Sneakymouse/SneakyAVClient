@@ -23,9 +23,10 @@ import java.util.zip.Inflater;
 /**
  * The faces of a model, packed until somebody looks at them: about 110 bytes for each become 10 to 20. A model repeats
  * the same few numbers over and over, so each is written once and the faces say which. What comes out is what went in, to
- * the bit. Unpacked faces stay for as long as Java has memory to spare. Any thread.
+ * the bit, but for where their textures are now ({@link Places}). Unpacked faces stay for as long as Java has memory to
+ * spare. Any thread.
  */
-final class PackedQuads extends AbstractList<BakedQuad> implements RandomAccess {
+public final class PackedQuads extends AbstractList<BakedQuad> implements RandomAccess {
     /** Fewer faces aren't worth it. */
     private static final int FEW = 8;
     private static final Direction[] DIRECTIONS = Direction.values();
@@ -36,11 +37,28 @@ final class PackedQuads extends AbstractList<BakedQuad> implements RandomAccess 
     /** Bytes before packing. */
     private final int length;
     private final byte[] packed;
+    /** In place of {@link #packed} if they are few. */
+    private final BakedQuad[] few;
     private final BakedQuad.MaterialInfo[] materials;
-    private volatile SoftReference<BakedQuad[]> open;
+    private volatile SoftReference<Open> open;
+
+    /** {@code generation} is that of {@link Places}. */
+    private record Open(BakedQuad[] quads, int generation) {
+    }
 
     static List<BakedQuad> of(List<BakedQuad> quads) {
-        return quads.size() < FEW ? quads : new PackedQuads(quads);
+        if (quads.size() >= FEW) return new PackedQuads(quads);
+        Places places = Places.NOW.places;
+        if (places == null || quads.stream().noneMatch(quad -> places.moves(quad.materialInfo().sprite()))) return quads;
+        return new PackedQuads(quads.toArray(BakedQuad[]::new));
+    }
+
+    private PackedQuads(BakedQuad[] few) {
+        this.few = few;
+        size = few.length;
+        length = 0;
+        packed = null;
+        materials = Arrays.stream(few).map(BakedQuad::materialInfo).distinct().toArray(BakedQuad.MaterialInfo[]::new);
     }
 
     private PackedQuads(List<BakedQuad> quads) {
@@ -78,6 +96,12 @@ final class PackedQuads extends AbstractList<BakedQuad> implements RandomAccess 
         write(out, material, materialWidth);
         for (BakedQuad quad : quads) out.put((byte) (quad.direction() == null ? -1 : quad.direction().ordinal()));
         packed = deflate(out.array());
+        few = null;
+    }
+
+    /** What the faces look like, each once. */
+    public BakedQuad.MaterialInfo[] materials() {
+        return materials;
     }
 
     private static int number(BakedQuad quad, int n) {
@@ -90,9 +114,13 @@ final class PackedQuads extends AbstractList<BakedQuad> implements RandomAccess 
     }
 
     private BakedQuad[] open() {
-        SoftReference<BakedQuad[]> reference = open;
-        BakedQuad[] quads = reference == null ? null : reference.get();
-        if (quads == null) open = new SoftReference<>(quads = unpack());
+        SoftReference<Open> reference = open;
+        Open now = reference == null ? null : reference.get();
+        Places places = Places.NOW.places;
+        int generation = places == null ? 0 : places.generation();
+        if (now != null && now.generation == generation) return now.quads;
+        BakedQuad[] quads = few == null ? unpack() : few.clone();
+        if (places == null || places.place(quads)) open = new SoftReference<>(new Open(quads, generation));
         return quads;
     }
 
@@ -166,7 +194,7 @@ final class PackedQuads extends AbstractList<BakedQuad> implements RandomAccess 
 
     /** For tests and measuring. */
     int packedBytes() {
-        return packed.length;
+        return packed == null ? 0 : packed.length;
     }
 
     @Override

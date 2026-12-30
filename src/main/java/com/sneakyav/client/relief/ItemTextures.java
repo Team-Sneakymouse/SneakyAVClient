@@ -35,16 +35,20 @@ public final class ItemTextures {
 
     public enum Size {
         /** As the packs have them. */
-        FULL(Long.MAX_VALUE),
+        FULL(Long.MAX_VALUE, -1, -1),
         /** 512 MB: half of the largest sheet most graphics cards take. */
-        SMALLER(1L << 27),
+        SMALLER(1L << 27, 16, -1),
         /** 256 MB. */
-        SMALLEST(1L << 26);
+        SMALLEST(1L << 26, 36, MODELS_DAMAGE);
 
         private final long sheet;
+        /** Where only seen textures are on the sheet, those with no more damage are halved: about as many as it would take otherwise. */
+        private final int damage, modelDamage;
 
-        Size(long sheet) {
+        Size(long sheet, int damage, int modelDamage) {
             this.sheet = sheet;
+            this.damage = damage;
+            this.modelDamage = modelDamage;
         }
 
         public Size next() {
@@ -95,7 +99,7 @@ public final class ItemTextures {
     /** The items' sheet is about to be made of {@code sprites}. */
     public static void loading(List<SpriteContents> sprites, int largest, int mipLevel) {
         Size size = loaded = ItemTextures.size;
-        if (size != Size.FULL) shrink("Item", sprites, sprite -> true, 64, size.sheet, largest, mipLevel);
+        if (size != Size.FULL && Places.NOW.places == null) shrink("Item", sprites, sprite -> true, 64, size.sheet, largest, mipLevel);
     }
 
     /** The blocks' sheet, with the models, is about to be made of {@code sprites}. */
@@ -110,7 +114,11 @@ public final class ItemTextures {
 
     /** Whether it is one of ModelEngine's, which nothing but its models uses. */
     public static boolean model(SpriteContents sprite) {
-        return sprite.name().getNamespace().equals(MODELS);
+        return model(sprite.name());
+    }
+
+    public static boolean model(Identifier sprite) {
+        return sprite.getNamespace().equals(MODELS);
     }
 
     /** Halves those of {@code sprites} that {@code may} be, up to {@code worst} damage, until they fit on {@code sheet} pixels. */
@@ -148,7 +156,7 @@ public final class ItemTextures {
                 && image(sprite).format() == NativeImage.Format.RGBA;
     }
 
-    private static NativeImage image(SpriteContents sprite) {
+    public static NativeImage image(SpriteContents sprite) {
         return ((SpriteContentsAccessor) sprite).sneakyavclient$image();
     }
 
@@ -183,6 +191,13 @@ public final class ItemTextures {
     }
 
     private record Entry(Identifier name, int width, int height) implements Stitcher.Entry {
+    }
+
+    /** For the sheet that has only what is seen: halves {@code sprite} now if the player's choice says so. Any thread. */
+    public static void shrink(SpriteContents sprite) {
+        Size size = loaded;
+        if (size == Size.FULL || !candidate(sprite)) return;
+        if (damage(sprite) <= (model(sprite) ? size.modelDamage : size.damage)) halve(sprite);
     }
 
     private static void halve(SpriteContents sprite) {

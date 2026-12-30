@@ -38,9 +38,10 @@ dependencies {
 def withVideo = project.minecraft_version.startsWith('26.4')
 if (!withVideo) {
 	sourceSets.main.java.exclude 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
-			'com/sneakyav/client/net/**', 'com/sneakyav/client/video/**', 'com/sneakyav/client/mixin/**', 'com/sneakyav/client/model/**'
+			'com/sneakyav/client/net/**', 'com/sneakyav/client/video/**', 'com/sneakyav/client/mixin/**', 'com/sneakyav/client/model/**',
+			'com/sneakyav/client/relief/sheet/**'
 	sourceSets.test.java.exclude 'com/sneakyav/client/*.java', 'com/sneakyav/client/core/**',
-			'com/sneakyav/client/video/**', 'com/sneakyav/client/model/**'
+			'com/sneakyav/client/video/**', 'com/sneakyav/client/model/**', 'com/sneakyav/client/relief/sheet/**'
 }
 // 26.2 keeps the faces of item models another way: ReliefMixins leaves this out there.
 if (project.minecraft_version.startsWith('26.2')) {

@@ -1,9 +1,13 @@
 package com.sneakyav.client.relief.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.sneakyav.client.relief.ItemModels;
 import net.minecraft.client.color.item.ItemTintSource;
 import net.minecraft.client.renderer.item.CuboidItemModelWrapper;
 import net.minecraft.client.renderer.item.ModelRenderProperties;
+import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.client.resources.model.geometry.ItemQuads;
 import net.minecraft.client.resources.model.geometry.QuadCollection;
 import org.joml.Matrix4fc;
@@ -39,6 +43,13 @@ abstract class ItemModelMixin {
     @Final
     @Mutable
     private ModelRenderProperties properties;
+
+    /** Not again for each place that names the model: that would open its packed faces. */
+    @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/resources/model/geometry/ItemQuads;split(Ljava/util/List;)Lnet/minecraft/client/resources/model/geometry/ItemQuads;"))
+    private ItemQuads sneakyavclient$splitOnce(List<BakedQuad> quads, Operation<ItemQuads> split, @Local(argsOnly = true) QuadCollection model) {
+        ItemQuads known = ItemModels.known(model);
+        return known != null ? known : split.call(quads);
+    }
 
     @Inject(method = "<init>", at = @At("TAIL"))
     private void sneakyavclient$share(List<ItemTintSource> tints, QuadCollection model, ModelRenderProperties properties, Matrix4fc transformation, CallbackInfo ci) {

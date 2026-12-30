@@ -5,6 +5,7 @@ import com.sneakyav.client.core.Warn;
 import com.sneakyav.client.core.ClockSync;
 import com.sneakyav.client.model.ModelLink;
 import com.sneakyav.client.net.Payloads;
+import com.sneakyav.client.relief.sheet.ItemSheet;
 import com.sneakyav.client.video.VideoModule;
 import com.sneakyav.client.voice.VoiceClient;
 import com.sneakyav.client.voice.VoiceKeys;
@@ -122,6 +123,7 @@ public final class SneakyAVClient implements ClientModInitializer {
             dimension = now;
         });
 
+        ClientTickEvents.END_CLIENT_TICK.register(client -> ItemSheet.tick());
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             video.tick();
             models.setWanted(Config.creatures);

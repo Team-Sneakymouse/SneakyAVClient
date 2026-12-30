@@ -1,0 +1,8 @@
+{
+	"required": true,
+	"package": "com.sneakyav.client.relief.sheet.mixin",
+	"plugin": "com.sneakyav.client.relief.ReliefMixins",
+	"compatibilityLevel": "JAVA_25",
+	"client": ["AnimationStateAccessor", "SheetAtlasMixin", "SheetContentsMixin", "SheetLoaderMixin", "SheetModelMixin", "SheetSourcesMixin", "SheetSpriteMixin", "TextureAtlasAccessor"],
+	"injectors": { "defaultRequire": 1 }
+}
