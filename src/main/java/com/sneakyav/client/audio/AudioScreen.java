@@ -280,7 +280,7 @@ final class AudioScreen extends Screen {
             b.setMessage(Component.literal(creaturesLabel()));
         }).tooltip(Tooltip.create(Component.literal(
                 "On: creatures and other animated models are downloaded once and your computer moves them, which needs far less internet. Turn it off if one looks wrong. The server then sends their movements as before."))).build();
-        wide(rows, creatures);
+        if (Config.hasCreatures) wide(rows, creatures);
     }
 
     /** A button for one of voice chat's screens. */

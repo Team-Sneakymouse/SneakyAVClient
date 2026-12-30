@@ -1,6 +1,7 @@
 package com.sneakyav.client.model;
 
 import com.mojang.blaze3d.platform.NativeImage;
+import com.sneakyav.client.core.Warn;
 import com.sneakyav.protocol.ModelFile;
 import com.sneakyav.protocol.ModelFile.Texture;
 import com.sneakyav.protocol.ModelMessage;
@@ -26,6 +27,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 /**
  * The models of the server we are on: from disk, or else downloaded, or else through the game connection. It says HAVE
@@ -88,6 +91,8 @@ final class ModelLibrary {
     /** Hashes to download or ask the server for, and those it is being done for. */
     private final LinkedHashSet<String> wanted = new LinkedHashSet<>();
     private final Set<String> asked = new HashSet<>();
+    /** Those of them the server was asked for. */
+    private final Set<String> fromServer = new HashSet<>();
     private ModelSource source;
     private long ticks;
     /** Changes with every server, so nothing read for the last one arrives at this one. */
@@ -104,6 +109,7 @@ final class ModelLibrary {
         loading.clear();
         wanted.clear();
         asked.clear();
+        fromServer.clear();
         source = null;
         List.copyOf(pictures.keySet()).forEach(this::release);
         room = new AtomicLong(MAX_MEMORY);
@@ -111,6 +117,7 @@ final class ModelLibrary {
 
     /** {@code source}: null for none. */
     void source(ModelSource source) {
+        if (source != null && source.same(this.source)) return; // it knows whether that one answers
         this.source = source;
     }
 
@@ -145,9 +152,24 @@ final class ModelLibrary {
             room.addAndGet(models.remove(hash).bytes);
             send.accept(new ModelMessage.Gone(hash));
         }
+        releaseUnneeded();
+    }
+
+    private void releaseUnneeded() {
         Set<String> needed = new HashSet<>();
         for (Model model : models.values()) if (model.file != null) model.file.textures().forEach(t -> needed.add(t.key()));
         for (String key : List.copyOf(pictures.keySet())) if (!needed.contains(key)) release(key);
+    }
+
+    /** The models that need it won't be ready: what they already have goes. They stay known, so they aren't tried again. */
+    private void failed(String key) {
+        for (Model model : models.values()) {
+            if (model.ready || model.missing == null || !model.missing.contains(key)) continue;
+            room.addAndGet(model.bytes);
+            model.file = null;
+            model.missing = null;
+        }
+        releaseUnneeded();
     }
 
     private void release(String key) {
@@ -182,7 +204,7 @@ final class ModelLibrary {
             String hash = wanted.removeFirst();
             asked.add(hash);
             if (source == null || !source.usable()) {
-                send.accept(new ModelMessage.Want(hash));
+                askServer(hash);
                 continue;
             }
             int now = session;
@@ -193,14 +215,19 @@ final class ModelLibrary {
                     return;
                 }
                 LOG.debug("SneakyAV: couldn't download a model: {}", String.valueOf(failed));
-                send.accept(new ModelMessage.Want(hash));
+                askServer(hash);
             }));
         }
     }
 
+    private void askServer(String hash) {
+        fromServer.add(hash);
+        send.accept(new ModelMessage.Want(hash));
+    }
+
     /** Through the game connection. */
     void arrived(String hash, byte[] bytes) {
-        arrived(hash, bytes, false);
+        if (fromServer.remove(hash)) arrived(hash, bytes, false);
     }
 
     /** {@code downloaded}: if it is damaged, the server is asked. */
@@ -222,7 +249,7 @@ final class ModelLibrary {
                 return unpacked;
             }, () -> {
                 if (loading.containsKey(key) && loading.get(key).missing && downloaded) { // damaged
-                    if (asked.contains(hash)) send.accept(new ModelMessage.Want(hash));
+                    if (asked.contains(hash) && !fromServer.contains(hash)) askServer(hash);
                     return;
                 }
                 if (!asked.remove(hash)) return;
@@ -245,7 +272,7 @@ final class ModelLibrary {
             try {
                 made = work.call();
             } catch (Exception e) {
-                LOG.warn("SneakyAV: a model can't be used; the server goes on sending its parts", e);
+                Warn.warn(LOG, "model", "SneakyAV: a model can't be used; the server goes on sending its parts: {}", e);
                 made = e;
             }
             Object done = made;
@@ -260,6 +287,7 @@ final class ModelLibrary {
                     if (!asked.contains(hash)) wanted.add(hash);
                     ask();
                 } else if (done instanceof Unpacked unpacked) loaded(key, unpacked);
+                else failed(key);
                 after.run();
             });
         });
@@ -297,6 +325,7 @@ final class ModelLibrary {
         if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) throw new IOException(width + "x" + height);
         long size = 4 * width * height;
         if (!take(room, taken, size)) throw new IOException("no memory left for it");
+        if (!fits(png, (8 * width + 2) * (height + 8))) throw new IOException("holds more than its size");
         NativeImage image = NativeImage.read(new ByteArrayInputStream(bytes));
         // without room for the frames between, it jumps from one to the next
         if (!texture.blends() || height % texture.frames() != 0 || height * texture.ticks() > MAX_SIDE || !take(room, taken, size * texture.ticks())) return new Strip(image, texture.frames());
@@ -304,6 +333,29 @@ final class ModelLibrary {
             return new Strip(blended(image, texture.frames(), texture.ticks()), texture.frames() * texture.ticks());
         } finally {
             take(room, taken, -size);
+        }
+    }
+
+    /** Whether its pixels unpack to at most {@code most} bytes: what reads it doesn't look before it makes room for them. */
+    static boolean fits(ByteBuffer png, long most) {
+        Inflater inflater = new Inflater();
+        try {
+            byte[] out = new byte[1 << 16];
+            long all = 0;
+            for (int at = 8; at + 12 <= png.capacity(); ) {
+                int length = png.getInt(at);
+                if (length < 0 || length > png.capacity() - at - 12) return false;
+                if (png.getInt(at + 4) == 0x49444154) { // IDAT
+                    inflater.setInput(png.slice(at + 8, length));
+                    for (int n; (n = inflater.inflate(out)) > 0; ) if ((all += n) > most) return false;
+                }
+                at += length + 12;
+            }
+            return true;
+        } catch (DataFormatException e) {
+            return false;
+        } finally {
+            inflater.end();
         }
     }
 
@@ -351,6 +403,11 @@ final class ModelLibrary {
                 TextureResources resources = TextureResources.from2dImage(() -> "SneakyAV model", image);
                 Minecraft.getInstance().getTextureManager().registerProvider(id, new ExternalTextureProvider(resources));
                 pictures.put(key, new Picture(id, strip.steps, resources, unpacked.bytes));
+            } catch (RuntimeException e) { // no graphics memory left, say
+                Warn.warn(LOG, "model", "SneakyAV: a model can't be used; the server goes on sending its parts: {}", e);
+                room.addAndGet(unpacked.bytes);
+                failed(key);
+                return;
             }
         }
         models.forEach((name, model) -> {
@@ -361,5 +418,6 @@ final class ModelLibrary {
             model.used = ticks;
             send.accept(new ModelMessage.Have(name));
         });
+        if (unpacked.made instanceof Strip && models.values().stream().noneMatch(m -> m.file != null && m.file.textures().stream().anyMatch(t -> t.key().equals(key)))) release(key); // of one that failed meanwhile
     }
 }

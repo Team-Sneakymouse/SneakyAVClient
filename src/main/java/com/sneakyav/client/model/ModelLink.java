@@ -143,7 +143,7 @@ public final class ModelLink {
     /** From LevelRenderEvents.COLLECT_SUBMITS. */
     public void submit(SubmitNodeCollector collector, PoseStack stack, Vec3 camera, Frustum frustum) {
         if (shown.isEmpty()) return;
-        long now = (long) ((ticks + Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true)) * TICK);
+        long now = ticks * TICK + (long) (Minecraft.getInstance().getDeltaTracker().getGameTimeDeltaPartialTick(true) * TICK);
         shown.values().forEach(creature -> creature.submit(now, collector, stack, camera, frustum, library.pictures()));
     }
 

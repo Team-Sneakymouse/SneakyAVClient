@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -270,6 +271,20 @@ class ModelTest {
         assertNotNull(small.read(ModelFile.hash(new byte[]{0}))); // the newest
         assertNull(small.read(ModelFile.hash(new byte[]{3})));
         assertTrue(Files.exists(folder.resolve("other")));
+        for (int i = 10; i < 30; i++) small.write(ModelFile.hash(new byte[]{(byte) i}), new byte[100]); // also while the game runs
+        try (var files = Files.list(folder)) {
+            assertTrue(files.count() <= 3);
+        }
+        small.write(ModelFile.hash(new byte[]{9}), new byte[300]); // never fits
+        assertNull(small.read(ModelFile.hash(new byte[]{9})));
+    }
+
+    @Test
+    void aPictureUnpacksToNoMoreThanItsSize() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(64, 64, java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", bytes);
+        assertTrue(ModelLibrary.fits(java.nio.ByteBuffer.wrap(bytes.toByteArray()), 64 * (64 * 4 + 1)));
+        assertFalse(ModelLibrary.fits(java.nio.ByteBuffer.wrap(bytes.toByteArray()), 64 * 64 * 4));
     }
 
     @Test

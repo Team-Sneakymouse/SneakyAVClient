@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Where a server says its models can be downloaded: the host of LoM's resource packs over HTTPS, or one the player
@@ -30,7 +31,7 @@ final class ModelSource {
     }
 
     private final String base;
-    private volatile int failures;
+    private final AtomicInteger failures = new AtomicInteger();
 
     private ModelSource(String base) {
         this.base = base;
@@ -52,8 +53,12 @@ final class ModelSource {
         return "https".equals(uri.getScheme()) && (ours || chosen) || "http".equals(uri.getScheme()) && chosen ? new ModelSource(url) : null;
     }
 
+    boolean same(ModelSource other) {
+        return other != null && other.base.equals(base);
+    }
+
     boolean usable() {
-        return failures < GIVE_UP;
+        return failures.get() < GIVE_UP;
     }
 
     /** The file, not yet checked, or an exception. */
@@ -65,10 +70,10 @@ final class ModelSource {
         return answer.orTimeout(SECONDS, TimeUnit.SECONDS).handle((response, failed) -> {
             if (failed != null) {
                 answer.cancel(true);
-                failures++;
+                failures.incrementAndGet();
                 throw new java.util.concurrent.CompletionException(failed);
             }
-            failures = 0;
+            failures.set(0);
             if (response.statusCode() != 200) throw new java.util.concurrent.CompletionException(new IOException("HTTP " + response.statusCode()));
             return response.body();
         });

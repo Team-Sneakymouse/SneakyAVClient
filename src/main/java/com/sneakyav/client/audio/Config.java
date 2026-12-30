@@ -24,6 +24,8 @@ public final class Config {
 
     /** Whether the mod downloads and draws the server's creatures, or the server sends their parts as for players without it. */
     public static volatile boolean creatures = true;
+    /** Whether this Minecraft version has that part of the mod. */
+    public static volatile boolean hasCreatures;
 
     private static final String COMMENT = "SneakyAVClient: karaoke-latency-ms = your audio output latency, used to line vocals up with the track;"
             + " max-video-lines = the sharpest video screens send you (0 = source, or 1080, 720, 480, 360);"

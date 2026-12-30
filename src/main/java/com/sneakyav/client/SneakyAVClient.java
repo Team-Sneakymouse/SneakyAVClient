@@ -54,6 +54,7 @@ public final class SneakyAVClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        Config.hasCreatures = true;
         PayloadTypeRegistry.serverboundPlay().register(Payloads.Core.TYPE, Payloads.Core.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(Payloads.Core.TYPE, Payloads.Core.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(Payloads.Video.TYPE, Payloads.Video.CODEC);

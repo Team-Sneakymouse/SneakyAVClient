@@ -23,7 +23,8 @@ final class ModelStore {
     private static final long MAX_BYTES = 640L << 20;
     private final Path folder;
     private final long most;
-    private boolean tidied;
+    /** About how many bytes are there; -1: not known yet. */
+    private long all = -1;
 
     ModelStore(Path folder) {
         this(folder, MAX_BYTES);
@@ -36,7 +37,7 @@ final class ModelStore {
 
     /** Null if it isn't there. It may have been damaged since. */
     byte[] read(String hash) {
-        tidy();
+        if (all < 0) tidy();
         Path file = folder.resolve(hash);
         try {
             if (!Files.isRegularFile(file) || Files.size(file) > ModelSource.MAX_BYTES) return null;
@@ -50,11 +51,18 @@ final class ModelStore {
     }
 
     void write(String hash, byte[] bytes) {
+        if (all < 0 || all + bytes.length > most) tidy();
+        if (all + bytes.length > most) return;
         try {
             Files.createDirectories(folder);
             Path part = Files.createTempFile(folder, "part", null);
-            Files.write(part, bytes);
-            Files.move(part, folder.resolve(hash), StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.write(part, bytes);
+                Files.move(part, folder.resolve(hash), StandardCopyOption.REPLACE_EXISTING);
+                all += bytes.length;
+            } finally {
+                Files.deleteIfExists(part);
+            }
         } catch (IOException e) {
             LOG.warn("Couldn't keep a model", e); // it works without, until the next start
         }
@@ -63,22 +71,21 @@ final class ModelStore {
     private record Kept(Path file, long bytes, FileTime used) {
     }
 
-    /** Once per start. */
+    /** The first time, and whenever it is full. */
     private void tidy() {
-        if (tidied) return;
-        tidied = true;
+        all = 0;
         if (!Files.isDirectory(folder)) return;
         List<Kept> kept = new ArrayList<>();
-        long all = 0;
         try (Stream<Path> files = Files.list(folder)) {
             for (Path file : files.filter(Files::isRegularFile).toList()) {
                 String name = file.getFileName().toString();
-                if (name.startsWith("part")) Files.deleteIfExists(file); // the game stopped while it was written
+                // the game stopped while it was written; a newer one may be another game's that uses this folder too
+                if (name.startsWith("part") && Files.getLastModifiedTime(file).toMillis() < System.currentTimeMillis() - 3_600_000) Files.deleteIfExists(file);
                 if (!name.matches("[0-9a-f]{64}")) continue;
                 kept.add(new Kept(file, Files.size(file), Files.getLastModifiedTime(file)));
                 all += kept.getLast().bytes;
             }
-            if (all <= most) return;
+            if (all <= most * 7 / 8) return;
             kept.sort(Comparator.comparing(Kept::used));
             for (Kept old : kept) {
                 if (all <= most * 3 / 4) return;
