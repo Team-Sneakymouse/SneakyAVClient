@@ -16,6 +16,9 @@ public final class Limits {
         if (s.kind() == VideoMessage.KIND_MAPS) {
             if (s.cols() < 1 || s.rows() < 1 || s.cols() > 32 || s.rows() > 32 || s.mapIds().size() != s.cols() * s.rows()) return false;
             if (new java.util.HashSet<>(s.mapIds()).size() != s.mapIds().size()) return false; // a map once per screen
+            if (s.pictureWidth() > 0) // on part of its maps: a part that is there, and not so narrow that nothing fits in
+                return s.pictureWidth() >= 16 && s.pictureHeight() >= 16 && s.pictureX() + s.pictureWidth() <= s.cols() * 128
+                        && s.pictureY() + s.pictureHeight() <= s.rows() * 128;
             // tiles are sized from one rendition: every rendition must give tiles of at least 16 x 16 pixels
             for (VideoMessage.Rendition r : m.renditions())
                 if (r.width() < s.cols() * 16 || r.height() < s.rows() * 16) return false;

@@ -25,7 +25,7 @@ class BudgetTest {
         assertEquals(yuv4k, Limits.yuvBytes(3840, 2160));
         assertEquals(704, Limits.maxStride(640));
         // GPU: RGBA targets + 3 plane sets
-        assertEquals(3840L * 2160 * 4 + 96 + 3 * yuv4k + 11 * (8 << 10), Limits.gpuNeeded(3840, 2160, 3840, 2160, 3, 1));
+        assertEquals(3840L * 2160 * 4 + 112 + 3 * yuv4k + 11 * (8 << 10), Limits.gpuNeeded(3840, 2160, 3840, 2160, 3, 1));
         // dav1d's own picture sizes: rows and height rounded up to 128, a stride that is a multiple of 1024 padded by 64;
         // plus the 63 bytes of alignment slack our allocator asks malloc for
         long dav1d4k = 3840L * 2176 + 2L * 1920 * 1088 + 64 + 63;

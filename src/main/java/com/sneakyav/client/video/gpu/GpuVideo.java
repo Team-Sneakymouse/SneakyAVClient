@@ -63,6 +63,8 @@ public final class GpuVideo implements AutoCloseable {
     public static final class Target implements AutoCloseable {
         public final Identifier id;
         final int x, y, w, h;
+        /** What it shows of the picture and where, instead of x, y, w and h; null for a target that is all picture. */
+        final MapPicture.Part part;
         final GpuTexture texture;
         final GpuTextureView view;
         final GpuBuffer ubo;
@@ -72,8 +74,9 @@ public final class GpuVideo implements AutoCloseable {
          * All or nothing: if any step fails (an Error too), what was made is closed again before the error goes on, so
          * a failed constructor leaves nothing behind for the caller to free.
          */
-        Target(Identifier id, int x, int y, int w, int h) {
+        Target(Identifier id, int x, int y, int w, int h, MapPicture.Part part) {
             this.id = id;
+            this.part = part;
             this.x = x;
             this.y = y;
             this.w = w;
@@ -180,7 +183,14 @@ public final class GpuVideo implements AutoCloseable {
      * (targets made before it stay, for {@link #close}).
      */
     public Target addTarget(Identifier id, int x, int y, int w, int h) {
-        Target t = new Target(id, x, y, w, h);
+        Target t = new Target(id, x, y, w, h, null);
+        targets.add(t);
+        return t;
+    }
+
+    /** The same for a map that shows {@code part} on a texture of {@code size} x {@code size}. */
+    public Target addTarget(Identifier id, int size, MapPicture.Part part) {
+        Target t = new Target(id, 0, 0, size, size, part);
         targets.add(t);
         return t;
     }
@@ -222,7 +232,8 @@ public final class GpuVideo implements AutoCloseable {
                 // edges, not sizes, are scaled: neighbouring tiles share an edge, so no pixel row is lost or doubled
                 int x0 = (int) Math.round(t.x * sx), y0 = (int) Math.round(t.y * sy);
                 int x1 = (int) Math.round((t.x + t.w) * sx), y1 = (int) Math.round((t.y + t.h) * sy);
-                VideoParams.pack(params, picW, picH, ps.strideY, ps.strideUV, x0, y0, x1 - x0, y1 - y0);
+                if (t.part != null) VideoParams.pack(params, picW, picH, ps.strideY, ps.strideUV, t.part);
+                else VideoParams.pack(params, picW, picH, ps.strideY, ps.strideUV, x0, y0, x1 - x0, y1 - y0);
                 params.flip();
                 enc.writeToBuffer(t.ubo.slice(), params);
                 t.uboStrideY = ps.strideY;

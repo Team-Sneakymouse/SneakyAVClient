@@ -34,6 +34,8 @@ class ProtocolVectorsTest {
         m.put("status", new CoreMessage.Status("video", 7, "join_ms", 431).encode());
         m.put("screen", new VideoMessage.Screen(7, VideoMessage.KIND_MAPS, 10.5, 64, -3.25, 4f, 0f, 0f, 0f, 2f, 0f, 4, 2,
                 List.of(1, 2, 3, 4, 5, 6, 7, 8)).encode());
+        m.put("screen_part", new VideoMessage.Screen(7, VideoMessage.KIND_MAPS, 10.5, 64, -3.25, 1.75f, 0f, 0f, 0f, 1f, 0f, 3, 1,
+                List.of(1, 2, 3), 80, 1, 224, 126).encode());
         m.put("play", new VideoMessage.Play(7, MANIFEST, VideoMessage.TRANSPORT_HTTP, "", 25843, "/v/demo", "abc.123.x_y",
                 987654321L, "", 0x0A0B0C0D).encode());
         m.put("stop", new VideoMessage.Stop(7).encode());

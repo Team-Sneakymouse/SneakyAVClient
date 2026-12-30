@@ -10,7 +10,8 @@ import java.util.List;
  * Messages on {@value AvProtocol#VIDEO}.
  *
  * <pre>
- * s->c SCREEN(id, kind, origin, right, up, cols, rows, mapIds)   where a screen is; map ids for the texture swap
+ * s->c SCREEN(id, kind, origin, right, up, cols, rows, mapIds, picture)   where a screen is; map ids for the texture
+ *                                                       swap, and where on those maps the picture goes
  * s->c PLAY(screen, manifest, transport, host, port, path, token, startServerNanos, audio, playback)
  * s->c STOP(screen)                                     stop and forget the screen (map ids show map pixels again)
  * s->c SEGMENT(screen, rendition, index, offset, total, tag, bytes)   PUSH: segment bytes over the game connection
@@ -42,7 +43,7 @@ public sealed interface VideoMessage {
 
     /** Module id and version in the handshake. */
     String MODULE = "video";
-    int VERSION = 2;
+    int VERSION = 3;
 
     /** Capability bits of the video module. */
     int CAP_AV1 = 1, CAP_MAPS = 2, CAP_QUADS = 4, CAP_HTTP = 8, CAP_PUSH = 16, CAP_ACK = 32;
@@ -96,10 +97,22 @@ public sealed interface VideoMessage {
         }
     }
 
+    /**
+     * {@code pictureX} to {@code pictureHeight}: the part of a map screen's maps the picture goes on, in map pixels (128 a map) from their
+     * top left. It is fitted in there in its own shape with black bars, and the maps are see-through around it. A width of 0: it is
+     * stretched over all of them.
+     */
     record Screen(int id, int kind, double x, double y, double z, float rx, float ry, float rz, float ux, float uy,
-                  float uz, int cols, int rows, List<Integer> mapIds) implements VideoMessage {
+                  float uz, int cols, int rows, List<Integer> mapIds, int pictureX, int pictureY, int pictureWidth,
+                  int pictureHeight) implements VideoMessage {
         public Screen {
             mapIds = List.copyOf(mapIds);
+        }
+
+        /** With the picture on all of its maps. */
+        public Screen(int id, int kind, double x, double y, double z, float rx, float ry, float rz, float ux, float uy,
+                      float uz, int cols, int rows, List<Integer> mapIds) {
+            this(id, kind, x, y, z, rx, ry, rz, ux, uy, uz, cols, rows, mapIds, 0, 0, 0, 0);
         }
 
         @Override
@@ -113,6 +126,10 @@ public sealed interface VideoMessage {
                 out.writeShort(cols);
                 out.writeShort(rows);
                 AvProtocol.writeInts(out, mapIds);
+                out.writeShort(pictureX);
+                out.writeShort(pictureY);
+                out.writeShort(pictureWidth);
+                out.writeShort(pictureHeight);
             });
         }
     }
@@ -245,7 +262,8 @@ public sealed interface VideoMessage {
         VideoMessage m = switch (type) {
             case SCREEN -> new Screen(in.readInt(), in.readUnsignedByte(), in.readDouble(), in.readDouble(), in.readDouble(),
                     in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat(),
-                    in.readUnsignedShort(), in.readUnsignedShort(), AvProtocol.readInts(in, AvProtocol.MAX_LIST));
+                    in.readUnsignedShort(), in.readUnsignedShort(), AvProtocol.readInts(in, AvProtocol.MAX_LIST),
+                    in.readUnsignedShort(), in.readUnsignedShort(), in.readUnsignedShort(), in.readUnsignedShort());
             case PLAY -> new Play(in.readInt(), readManifest(in), in.readUnsignedByte(), AvProtocol.readUTF(in), in.readUnsignedShort(),
                     AvProtocol.readUTF(in), AvProtocol.readUTF(in), in.readLong(), AvProtocol.readUTF(in), in.readInt());
             case STOP -> new Stop(in.readInt());

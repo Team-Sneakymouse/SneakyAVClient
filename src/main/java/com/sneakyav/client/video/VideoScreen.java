@@ -3,6 +3,7 @@ package com.sneakyav.client.video;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.sneakyav.client.video.gpu.GpuVideo;
 import com.sneakyav.client.video.gpu.MapBindings;
+import com.sneakyav.client.video.gpu.MapPicture;
 import com.sneakyav.client.video.gpu.VideoParams;
 import com.sneakyav.client.video.media.Budget;
 import com.sneakyav.client.video.media.FrameBuffer;
@@ -160,7 +161,10 @@ final class VideoScreen implements AutoCloseable {
     private void wake() {
         if (failed != null || factory == null) return;
         int targets = mapScreen() ? screen.mapIds().size() : 1;
-        long gpuBytes = Limits.gpuNeeded(refW, refH, maxW, maxH, planeSets, targets);
+        // a picture on part of its maps: their textures cover the rest of them too
+        int tile = MapPicture.partial(screen) ? new MapPicture(screen, refW, refH).tile : 0;
+        long gpuBytes = tile == 0 ? Limits.gpuNeeded(refW, refH, maxW, maxH, planeSets, targets)
+                : Limits.gpuNeeded(screen.cols() * tile, screen.rows() * tile, maxW, maxH, planeSets, targets);
         long decodeBytes = Limits.decodeNeeded(maxW, maxH, StreamPlayer.BUFFERS);
         long objects = GpuVideo.objects(targets, planeSets);
         if (!com.sneakyav.client.video.gpu.TextureIds.available(targets)) {
@@ -220,9 +224,14 @@ final class VideoScreen implements AutoCloseable {
         if (mapScreen()) {
             List<Integer> maps = screen.mapIds();
             int cols = screen.cols(), rows = screen.rows();
+            MapPicture picture = MapPicture.partial(screen) ? new MapPicture(screen, refW, refH) : null;
             for (int i = 0; i < maps.size(); i++) {
                 Identifier id = takeId();
                 int c = i % cols, r = i / cols;
+                if (picture != null) {
+                    gpu.addTarget(id, picture.tile, picture.part(c, r));
+                    continue;
+                }
                 // edges at k * size / count: the tiles cover the whole picture, the remainder spread over them
                 int x0 = c * refW / cols, x1 = (c + 1) * refW / cols, y0 = r * refH / rows, y1 = (r + 1) * refH / rows;
                 gpu.addTarget(id, x0, y0, x1 - x0, y1 - y0);

@@ -4,12 +4,12 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * The std140 uniform block of yuv_video.fsh (6 x vec4 = 96 bytes): which part of the picture a target shows, how
+ * The std140 uniform block of yuv_video.fsh (7 x vec4 = 112 bytes): which part of the picture a target shows, how
  * the stride-wide plane textures map to picture UV, and the YUV->RGB matrix rows (offsets folded in). No Minecraft
  * classes, so it is unit tested.
  */
 public final class VideoParams {
-    public static final int SIZE = 96;
+    public static final int SIZE = 112;
 
     /** BT.709, limited range: what the packager encodes (tools/package_vod.py). */
     private static final double KR = 0.2126, KB = 0.0722;
@@ -33,17 +33,21 @@ public final class VideoParams {
         return r;
     }
 
-    /**
-     * @param tile  x, y, w, h of the target inside the picture in pixels (the whole picture for a full target)
-     */
+    /** A target showing tx, ty, tw, th of the picture, in its pixels (all of it for a full target). */
     public static ByteBuffer pack(ByteBuffer out, int picW, int picH, int strideY, int strideUV,
                                   int tx, int ty, int tw, int th) {
+        return pack(out, picW, picH, strideY, strideUV,
+                MapPicture.Part.inside((float) tx / picW, (float) ty / picH, (float) tw / picW, (float) th / picH));
+    }
+
+    public static ByteBuffer pack(ByteBuffer out, int picW, int picH, int strideY, int strideUV, MapPicture.Part part) {
         out.order(ByteOrder.nativeOrder());
         int cw = (picW + 1) / 2;
-        out.putFloat((float) tx / picW).putFloat((float) ty / picH).putFloat((float) tw / picW).putFloat((float) th / picH);
+        out.putFloat(part.u()).putFloat(part.v()).putFloat(part.w()).putFloat(part.h());
         out.putFloat((float) picW / strideY).putFloat(1f).putFloat((float) cw / strideUV).putFloat(1f);
         out.putFloat((cw - 0.5f) / strideUV).putFloat((picW - 0.5f) / strideY).putFloat(0f).putFloat(0f);
         for (float[] row : rows()) for (float f : row) out.putFloat(f);
+        out.putFloat(part.left()).putFloat(part.top()).putFloat(part.right()).putFloat(part.bottom());
         return out;
     }
 }
