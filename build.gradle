@@ -14,6 +14,11 @@ repositories {
 		name = 'henkelmax'
 		url = 'https://maven.maxhenkel.de/repository/public'
 	}
+	maven {
+		name = 'terraformersmc'
+		url = 'https://maven.terraformersmc.com/releases'
+		content { includeGroup 'com.terraformersmc' }
+	}
 	mavenCentral()
 }
 
@@ -24,6 +29,8 @@ dependencies {
 
 	// Simple Voice Chat API: optional at runtime, only touched once SVC calls our "voicechat" entrypoint
 	compileOnly "de.maxhenkel.voicechat:voicechat-api:${project.voicechat_api_version}"
+	// Mod Menu's API: optional at runtime, only Mod Menu loads the class that uses it
+	compileOnly("com.terraformersmc:modmenu:${project.modmenu_version}") { transitive = false }
 	// Pure-Java Opus encoder for karaoke vocals, bundled in the jar
 	include(implementation("org.concentus:Concentus:${project.concentus_version}"))
 	// Pure-Java Ogg Vorbis decoding (LGPL), the same decoder the server uses, bundled in the jar

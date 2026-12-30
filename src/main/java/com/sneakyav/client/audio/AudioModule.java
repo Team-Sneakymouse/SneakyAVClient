@@ -128,11 +128,12 @@ public final class AudioModule implements ClientModInitializer {
             boolean theirs = voice != null && voice.isOwnScreen(client.gui.screen());
             if (client.player != null) MixerVolumes.tick(theirs);
             HeardSliders.live().save(System.nanoTime());
-            if (AudioScreen.RETURN.closed(client.gui.screen(), theirs) && client.player != null) client.gui.setScreen(new AudioScreen());
+            AudioScreen.comeBack(client, theirs);
         });
         HeardSliders.live(); // read here, not on voice chat's sound thread
         if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());
         AudioKey.register();
+        SettingsButton.register();
         VOICES_ENGINE.begin();
     }
 

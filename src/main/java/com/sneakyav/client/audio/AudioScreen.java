@@ -20,6 +20,7 @@ import net.minecraft.client.gui.layouts.LayoutSettings;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.options.controls.KeyBindsScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -56,6 +57,7 @@ final class AudioScreen extends Screen {
 
     private static final int DIM = 0xFFA0A0A0, TRACK = 0xFF202020, FILL = 0xFF3C8F4A, USAGE_TICKS = 40, MAX_LATENCY = 500, DEFAULT_LATENCY = 160;
     private static final String NEEDS_VOICE_CHAT = "Needs Simple Voice Chat";
+    private static final String NEEDS_SERVER = "Join a server first";
     private static final String UNSUPPORTED = "This voice chat version doesn't support it";
 
     /** The system's folder dialog, or null where the game has none (26.3 on): folders are dropped on the window then. */
@@ -63,6 +65,9 @@ final class AudioScreen extends Screen {
 
     /** Set going by the buttons for voice chat's screens; the client tick asks it when to come back. */
     static final MenuReturn RETURN = new MenuReturn();
+
+    /** What the menu went back to when it was left for one of voice chat's screens. */
+    private static Screen returnTo;
 
     // Kept for the session
     private static Tab shown = Tab.SETTINGS;
@@ -84,9 +89,20 @@ final class AudioScreen extends Screen {
     private FileCache.Usage lastUsage;
     private CompletableFuture<FileCache.Cleared> cleared;
     private int ticks;
+    /** Shown when this one closes; null in the game. */
+    private final Screen parent;
 
-    AudioScreen() {
+    AudioScreen(Screen parent) {
         super(Component.literal("Audio"));
+        this.parent = parent;
+    }
+
+    /** Every tick: back here from one of voice chat's screens that this menu opened. */
+    static void comeBack(Minecraft minecraft, boolean theirs) {
+        Screen now = minecraft.gui.screen();
+        if (RETURN.closed(now instanceof TitleScreen ? null : now, theirs) && (minecraft.player != null || returnTo != null)) {
+            minecraft.gui.setScreen(new AudioScreen(returnTo));
+        }
     }
 
     @Override
@@ -208,6 +224,16 @@ final class AudioScreen extends Screen {
             general(rows);
             return;
         }
+        if (Config.hasVoice && (voice == null || minecraft.level == null)) { // before joining, nobody knows which one the server has
+            Button own = button(voice == null ? "Voice settings and microphone test..." : "SneakyAV voice settings and microphone test...",
+                    () -> minecraft.gui.setScreen(new VoiceScreen(this)));
+            if (voice != null) own.setTooltip(Tooltip.create(Component.literal("For servers with SneakyAV's voice chat. The rows below are Simple Voice Chat's.")));
+            wide(rows, own);
+        }
+        if (Config.hasVoice && voice == null) {
+            general(rows);
+            return;
+        }
         wide(rows, device("Speaker", voice, VoiceChat.Page.SPEAKER));
         wide(rows, device("Microphone", voice, VoiceChat.Page.MICROPHONE));
 
@@ -291,12 +317,14 @@ final class AudioScreen extends Screen {
     private void open(VoiceChat voice, VoiceChat.Page page) {
         if (voice.screen(page, this) instanceof Screen screen) {
             RETURN.opened();
+            returnTo = parent;
             minecraft.gui.setScreen(screen);
         }
     }
 
     private Button opens(Button button, VoiceChat voice, VoiceChat.Page page) {
-        refresh.add(greyed(button, () -> voice == null ? NEEDS_VOICE_CHAT : voice.canOpen(page) ? null : UNSUPPORTED));
+        refresh.add(greyed(button, () -> voice == null ? NEEDS_VOICE_CHAT : !voice.canOpen(page) ? UNSUPPORTED
+                : minecraft.level == null && (page == VoiceChat.Page.MENU || page == VoiceChat.Page.VOLUMES) ? NEEDS_SERVER : null));
         return button;
     }
 
@@ -321,8 +349,12 @@ final class AudioScreen extends Screen {
     private void volumes(boolean players) {
         VoiceChat voice = VoiceChat.get();
         SoundVolumes sounds = SoundVolumes.current();
+        if (minecraft.level == null) {
+            middle(players ? "The players of a server are here once you join it" : "The sounds of a server are here once you join it");
+            return;
+        }
         if (players ? people == null : sounds == null) {
-            middle(NEEDS_VOICE_CHAT);
+            middle(Config.hasVoice ? "This server has no voice chat that you can use" : NEEDS_VOICE_CHAT);
             return;
         }
         if (!(players ? people.playersSupported() : sounds.soundsSupported())) {
@@ -433,8 +465,8 @@ final class AudioScreen extends Screen {
     /** What plays the server's sounds now, and on a second line why not this mod. */
     private static String[] playsThrough() {
         boolean own = VoiceClient.get().connected();
-        if (!own && VoiceChat.get() == null) return new String[] {"nothing", "Simple Voice Chat isn't installed"};
         if (!AudioModule.connected()) return new String[] {"nothing right now", ""};
+        if (!own && VoiceChat.get() == null) return new String[] {"nothing", "Simple Voice Chat isn't installed"};
         VoiceOutput output = VoiceOutput.get();
         String silent = output == null ? "voice chat is not connected" : output.notReady();
         if (silent != null) return new String[] {"nothing", silent};
@@ -556,6 +588,11 @@ final class AudioScreen extends Screen {
     }
 
     // ---- the screen
+
+    @Override
+    public void onClose() {
+        minecraft.gui.setScreen(parent);
+    }
 
     @Override
     public boolean isPauseScreen() {

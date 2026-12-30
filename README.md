@@ -1,7 +1,8 @@
 # SneakyAVClient
 
 An optional mod for playing on the Lords of Minecraft server. It gives you one menu for everything you hear: press **V**
-to open it.
+to open it. To set things up before you join, use the **SneakyAV...** button on Minecraft's Options screen, or this mod's
+settings in [Mod Menu](https://modrinth.com/mod/modmenu).
 
 - Turn each player, the music and other server sounds up or down.
 - See who and what you are hearing right now.

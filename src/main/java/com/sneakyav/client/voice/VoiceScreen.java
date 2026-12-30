@@ -38,7 +38,9 @@ public final class VoiceScreen extends Screen {
         line(x, y, w, () -> "Voice chat: " + voice.connection()
                 + (voice.master > 0 ? "" : ", but Master Volume is off"));
         y += 14;
-        button(x, y, half, () -> "Your microphone: " + (voice.microphoneOn() ? "on" : voice.newHere() ? "off here" : "muted"), null, () -> voice.microphoneOn(!voice.microphoneOn()));
+        Button mine = button(x, y, half, () -> !voice.connected() ? "Your microphone: per server" : "Your microphone: " + (voice.microphoneOn() ? "on" : voice.newHere() ? "off here" : "muted"), null, () -> voice.microphoneOn(!voice.microphoneOn()));
+        if (!voice.connected()) mine.setTooltip(Tooltip.create(Component.literal("Each server hears you only once you turn your microphone on there. Then it is remembered.")));
+        refresh.add(() -> mine.active = voice.connected());
         button(x + half + 4, y, half, () -> "Voices: " + (s.deafened ? "muted" : "on"), null, () -> voice.deafened(!s.deafened));
         y += 24;
         button(x, y, w, () -> "Microphone: " + (s.microphone.isEmpty() ? "System default" : s.microphone.replaceFirst("^OpenAL Soft on (?=.)", "")),
@@ -105,10 +107,11 @@ public final class VoiceScreen extends Screen {
         addRenderableWidget(line);
     }
 
-    private void button(int x, int y, int w, Supplier<String> label, String tooltip, Runnable press) {
+    private Button button(int x, int y, int w, Supplier<String> label, String tooltip, Runnable press) {
         Button button = addRenderableWidget(Button.builder(Component.empty(), b -> press.run()).bounds(x, y, w, 20).build());
         if (tooltip != null) button.setTooltip(Tooltip.create(Component.literal(tooltip)));
         refresh.add(() -> button.setMessage(Component.literal(label.get())));
+        return button;
     }
 
     private void slider(int x, int y, int w, float value, float least, float most, DoubleFunction<String> label, DoubleConsumer set) {

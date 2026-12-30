@@ -98,9 +98,15 @@ Opened by Simple Voice Chat's menu key (**V** unless you changed it); without vo
 change carries over. Nothing is rebound: without this mod voice chat behaves as before. Alt+V and Ctrl+Alt+V stay voice
 chat's (debug overlay, setup reset), as does V until its first-time setup is done. Its other keys are its own.
 
+It also opens without a server: from the **SneakyAV...** button on Minecraft's Options screen (title screen and pause
+menu), and as this mod's settings in Mod Menu, which is optional. Everything that isn't about one server can be set
+there, with the microphone test. Players' and sounds' volumes need the server, and so does turning the microphone on:
+each server hears a player only after they turned it on there.
+
 - **Settings**: speaker and microphone, microphone and all sound on or off, voice chat's icons showing or hidden (its own
   setting, also on its key), voice chat's settings and menu (groups,
-  recording), the game's key binds, and the maximum video quality.
+  recording), the game's key binds, the maximum video quality, item textures, and whether creatures are downloaded. With
+  SneakyAV's own voice chat, its settings and microphone test instead of voice chat's.
 - **Players**: every other player with their head and a volume slider, as "Character name (AccountName)", searchable by
   either. A long name gets most of the row and the account's is cut short; hover over the name to see both in full. Those in voice range (the server's voice distance, or your voice chat group) come first. A talking player's
   name is green.

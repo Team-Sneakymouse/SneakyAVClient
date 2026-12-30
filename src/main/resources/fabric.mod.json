@@ -10,6 +10,7 @@
 	"environment": "client",
 	"entrypoints": {
 		"client": ["com.sneakyav.client.audio.AudioModule", "com.sneakyav.client.VideoEntrypoint"],
+		"modmenu": ["com.sneakyav.client.audio.ModMenuPage"],
 		"voicechat": ["com.sneakyav.client.audio.voice.SvcPlugin"]
 	},
 	"mixins": ["sneakyavclient.mixins.json", "sneakyavclient.relief.mixins.json",
@@ -21,6 +22,7 @@
 		"fabric-api": "*"
 	},
 	"suggests": {
+		"modmenu": "*",
 		"voicechat": "*"
 	},
 	"breaks": {

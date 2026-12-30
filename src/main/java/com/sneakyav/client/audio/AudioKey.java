@@ -39,7 +39,7 @@ final class AudioKey {
         VoiceChat voice = VoiceChat.get();
         boolean open = voice == null ? take(false, () -> true, key::consumeClick)
                 : take(client.hasAltDown(), voice::setupFinished, key::consumeClick);
-        if (open) client.gui.setScreen(new AudioScreen());
+        if (open) client.gui.setScreen(new AudioScreen(null));
     }
 
     /**
