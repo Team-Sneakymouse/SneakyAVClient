@@ -161,7 +161,14 @@ Works on every server and by itself. Measured on 2026-12-30 on Minecraft 26.4 at
 `craftengine-resources` and ModelEngine's pack for the 4,901 live blueprints, 4 GB for Java and the launcher's Java arguments,
 on a computer without a graphics card, so graphics memory is counted too:
 
-@TABLE@
+| | Highest | Java objects in use | Outside Java | Items' sheet | Blocks' sheet |
+|---|---|---|---|---|---|
+| Without | not loaded after 7 minutes | | | | |
+| With models kept packed only once loaded | 10.0 GB | 0.8 GB | 4.5 GB | 16384×16384 | 8192×8192 |
+| With all of the below | 5.4 GB | 0.8 GB | 1.2 GB | 2048×2048 | 2048×2048 |
+
+Java takes its 4 GB at once with these arguments, whatever it needs. With 2 GB, which the launcher gives Java on a computer with 8 GB, the packs load too, with
+3.1 GB at the highest. Loading is a quarter faster than in the second row.
 
 - **Font images** are let go once their letters are measured. The PNG stays, once for all fonts that use it, and is
   decoded again when a letter is drawn for the first time. Copies on the graphics card are kept up to 32 MB together.
