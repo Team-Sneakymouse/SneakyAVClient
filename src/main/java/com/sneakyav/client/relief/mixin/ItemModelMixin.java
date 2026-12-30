@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import com.sneakyav.client.relief.ItemModels;
+import com.sneakyav.client.relief.PackedQuads;
 import net.minecraft.client.color.item.ItemTintSource;
 import net.minecraft.client.renderer.item.CuboidItemModelWrapper;
 import net.minecraft.client.renderer.item.ModelRenderProperties;
@@ -43,6 +44,12 @@ abstract class ItemModelMixin {
     @Final
     @Mutable
     private ModelRenderProperties properties;
+
+    /** Whether all faces are on one sheet was asked before they were packed. */
+    @Inject(method = "validateAtlasUsage", at = @At("HEAD"), cancellable = true)
+    private static void sneakyavclient$checkOnce(List<BakedQuad> quads, CallbackInfo ci) {
+        if (quads instanceof PackedQuads) ci.cancel();
+    }
 
     /** Not again for each place that names the model: that would open its packed faces. */
     @WrapOperation(method = "<init>", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/resources/model/geometry/ItemQuads;split(Ljava/util/List;)Lnet/minecraft/client/resources/model/geometry/ItemQuads;"))

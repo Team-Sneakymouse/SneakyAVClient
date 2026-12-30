@@ -62,7 +62,11 @@ abstract class SheetSourcesMixin implements PlannedSprites.For {
 
                 @Override
                 public void removeAll(Predicate<Identifier> which) {
-                    sprites.keySet().removeIf(id -> ItemTextures.model(id) && which.test(id));
+                    sprites.entrySet().removeIf(sprite -> {
+                        if (!ItemTextures.model(sprite.getKey()) || !which.test(sprite.getKey())) return false;
+                        sprite.getValue().discard();
+                        return true;
+                    });
                 }
             };
             for (SpriteSource source : ((SheetSourcesMixin) (Object) SpriteSourceList.load(manager, AtlasIds.BLOCKS)).sources) source.run(manager, models);

@@ -40,6 +40,8 @@ public final class Slot {
     /** {@link ItemSheet#now} when it was last drawn, and when its picture came. */
     volatile long seen;
     long came;
+    /** When there was last no room for it. */
+    long refused = Long.MIN_VALUE / 2;
     boolean reading;
     /** Has been made smaller, if the player wants that. */
     volatile boolean sized;

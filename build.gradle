@@ -46,7 +46,9 @@ if (!withVideo) {
 // 26.2 keeps the faces of item models another way: ReliefMixins leaves this out there.
 if (project.minecraft_version.startsWith('26.2')) {
 	sourceSets.main.java.exclude 'com/sneakyav/client/relief/ItemModels.java', 'com/sneakyav/client/relief/mixin/ItemModelMixin.java',
+			'com/sneakyav/client/relief/PackedElements.java', 'com/sneakyav/client/relief/mixin/ModelElementsMixin.java',
 			'com/sneakyav/client/api/HeldKey.java', 'com/sneakyav/client/voice/VoiceKeys.java' // our own voice chat's keys, on 26.4 only
+	sourceSets.test.java.exclude 'com/sneakyav/client/relief/PackedElementsTest.java', 'com/sneakyav/client/relief/PackedQuadsTest.java'
 }
 
 // Native decoders: natives/<platform>/<file> go into the jar under /natives/<platform>/, listed with their SHA-256

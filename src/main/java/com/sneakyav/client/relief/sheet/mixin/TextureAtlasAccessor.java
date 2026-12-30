@@ -35,8 +35,20 @@ public interface TextureAtlasAccessor {
     @Accessor("texture")
     TextureResources sneakyavclient$texture();
 
+    @Accessor("texture")
+    void sneakyavclient$texture(TextureResources texture);
+
     @Accessor("mipViews")
     GpuTextureView[] sneakyavclient$views();
+
+    @Accessor("mipViews")
+    void sneakyavclient$views(GpuTextureView[] views);
+
+    @Accessor("width")
+    void sneakyavclient$width(int width);
+
+    @Accessor("height")
+    void sneakyavclient$height(int height);
 
     @Accessor("textureManager")
     TextureManager sneakyavclient$textures();

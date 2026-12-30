@@ -1,5 +1,6 @@
 package com.sneakyav.client.relief;
 
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.Direction;
 import org.joml.Vector3f;
@@ -74,5 +75,58 @@ class PackedQuadsTest {
     void ordinaryModelsGetSmall() {
         PackedQuads packed = (PackedQuads) PackedQuads.of(quads(500, true));
         assertTrue(packed.packedBytes() < 500 * 25, packed.packedBytes() + " bytes");
+    }
+
+    /** A sheet whose textures are all {@code generation} further to the right, and on their way in generation 2. */
+    private static final class Moving implements Places {
+        int generation, asked;
+
+        @Override
+        public int generation() {
+            return generation;
+        }
+
+        @Override
+        public boolean moves(TextureAtlasSprite sprite) {
+            return true;
+        }
+
+        @Override
+        public boolean place(BakedQuad[] quads) {
+            asked++;
+            for (int i = 0; i < quads.length; i++) {
+                BakedQuad q = quads[i];
+                quads[i] = new BakedQuad(q.position0(), q.position1(), q.position2(), q.position3(), q.packedUV0() + generation,
+                        q.packedUV1(), q.packedUV2(), q.packedUV3(), q.direction(), q.materialInfo());
+            }
+            return generation != 2;
+        }
+    }
+
+    @Test
+    void followsTheSheet() {
+        Moving sheet = new Moving();
+        Places.NOW.places = sheet;
+        try {
+            BakedQuad.MaterialInfo material = new BakedQuad.MaterialInfo(null, null, null, null, null, 0, null, 0);
+            for (int count : new int[] {1, 7, 8, 40}) {
+                List<BakedQuad> quads = quads(count, true).stream().map(q -> new BakedQuad(q.position0(), q.position1(), q.position2(), q.position3(),
+                        q.packedUV0(), q.packedUV1(), q.packedUV2(), q.packedUV3(), q.direction(), material)).toList();
+                sheet.generation = 0;
+                sheet.asked = 0;
+                PackedQuads packed = assertInstanceOf(PackedQuads.class, PackedQuads.of(quads));
+                assertArrayEquals(new Object[] {material}, packed.materials());
+                for (int generation : new int[] {0, 1, 2, 3}) {
+                    sheet.generation = generation;
+                    for (int time = 0; time < 2; time++) {
+                        int i = 0;
+                        for (BakedQuad quad : packed) assertEquals(quads.get(i++).packedUV0() + generation, quad.packedUV0()); // always from the first place
+                    }
+                }
+                assertEquals(5, sheet.asked); // once each, and again for the one on its way
+            }
+        } finally {
+            Places.NOW.places = null;
+        }
     }
 }
