@@ -96,7 +96,7 @@ public final class AudioModule implements ClientModInitializer {
             nextHelloNanos = 0;
             CharacterNames.LIVE.clear(); // now, before any NAMES of this session is read
             client.execute(Meters.LIVE::clear);
-            client.execute(AudioScreen.RETURN::forget);
+            client.execute(AudioScreen::forget);
             client.execute(VideoLimit::send);
         });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -110,7 +110,7 @@ public final class AudioModule implements ClientModInitializer {
                 client.execute(CharacterNames.LIVE::clear); // after whatever NAMES was still to be read
                 client.execute(Meters.LIVE::clear);
                 client.execute(MixerVolumes::flush);
-                client.execute(AudioScreen.RETURN::forget);
+                client.execute(AudioScreen::forget);
             }
         });
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
@@ -128,7 +128,7 @@ public final class AudioModule implements ClientModInitializer {
             boolean theirs = voice != null && voice.isOwnScreen(client.gui.screen());
             if (client.player != null) MixerVolumes.tick(theirs);
             HeardSliders.live().save(System.nanoTime());
-            AudioScreen.comeBack(client, theirs);
+            AudioScreen.tick(client, theirs);
         });
         HeardSliders.live(); // read here, not on voice chat's sound thread
         if (FabricLoader.getInstance().isModLoaded("voicechat")) VoiceChat.set(new SvcReflection());

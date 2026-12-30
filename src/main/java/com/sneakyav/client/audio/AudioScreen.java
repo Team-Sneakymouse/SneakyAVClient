@@ -64,10 +64,12 @@ final class AudioScreen extends Screen {
     private static final Method FOLDER_DIALOG = folderDialog();
 
     /** Set going by the buttons for voice chat's screens; the client tick asks it when to come back. */
-    static final MenuReturn RETURN = new MenuReturn();
+    private static final MenuReturn RETURN = new MenuReturn();
 
     /** What the menu went back to when it was left for one of voice chat's screens. */
     private static Screen returnTo;
+    /** This menu was closed, maybe only for one of the screens it opens. */
+    private static boolean left;
 
     // Kept for the session
     private static Tab shown = Tab.SETTINGS;
@@ -97,12 +99,22 @@ final class AudioScreen extends Screen {
         this.parent = parent;
     }
 
-    /** Every tick: back here from one of voice chat's screens that this menu opened. */
-    static void comeBack(Minecraft minecraft, boolean theirs) {
+    /** Every tick: back here from one of voice chat's screens that this menu opened, and what waits for the menu to be left. */
+    static void tick(Minecraft minecraft, boolean theirs) {
         Screen now = minecraft.gui.screen();
         if (RETURN.closed(now instanceof TitleScreen ? null : now, theirs) && (minecraft.player != null || returnTo != null)) {
             minecraft.gui.setScreen(new AudioScreen(returnTo));
+            returnTo = null;
+        } else if (left && !theirs && !(now instanceof AudioScreen || now instanceof VoiceScreen || now instanceof KeyBindsScreen || now instanceof ConfirmScreen)) {
+            left = false;
+            ItemTextures.apply();
         }
+    }
+
+    /** The connection ended or a new one began. */
+    static void forget() {
+        RETURN.forget();
+        returnTo = null;
     }
 
     @Override
@@ -596,7 +608,7 @@ final class AudioScreen extends Screen {
 
     @Override
     public boolean isPauseScreen() {
-        return false;
+        return parent != null && parent.isPauseScreen();
     }
 
     @Override
@@ -655,7 +667,7 @@ final class AudioScreen extends Screen {
         released();
         Meters.watched = false;
         Config.saveKaraokeLatency();
-        ItemTextures.apply();
+        left = true;
         super.removed();
     }
 }
