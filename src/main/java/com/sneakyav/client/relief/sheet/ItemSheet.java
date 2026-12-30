@@ -522,6 +522,7 @@ public final class ItemSheet {
         access.sneakyavclient$maxMipLevel(0);
         access.sneakyavclient$mipLevels(1);
         access.sneakyavclient$textures().registerProvider(atlas.location(), new ExternalTextureProvider(made.texture));
+        ShaderPacks.use(atlas, made.texture.texture(), width, height);
     }
 
     private GpuTexture texture() {
@@ -577,7 +578,10 @@ public final class ItemSheet {
         slot.framesInfo = null;
     }
 
-    /** Minecraft is about to show the next frame of all moving textures of {@code atlas}: it gets those that somebody sees. */
+    /**
+     * Minecraft is about to show the next frame of all moving textures of {@code atlas}. Those of the items go on here, if
+     * somebody sees them, and Minecraft finds none: other mods expect what they noted about each when Minecraft made it.
+     */
     public static void frames(TextureAtlas atlas) {
         ItemSheet sheet = live;
         if (sheet != null && sheet.atlas == atlas) sheet.frames();
@@ -585,22 +589,27 @@ public final class ItemSheet {
 
     private void frames() {
         ticks++;
-        List<SpriteContents.AnimationState> moving = new ArrayList<>(), anew = new ArrayList<>();
+        List<SpriteContents.AnimationState> moving = new ArrayList<>();
         for (Slot slot : there) {
             if (slot.frames == null || now - slot.seen > STILL) continue;
-            if (slot.tick == ticks - 1) {
-                moving.add(slot.frames);
-            } else {
-                catchUp(slot);
-                anew.add(slot.frames);
-            }
+            if (slot.tick == ticks - 1) next(slot);
+            else catchUp(slot);
             slot.tick = ticks;
+            moving.add(slot.frames);
         }
-        if (!anew.isEmpty()) {
-            access.sneakyavclient$animations(anew);
-            access.sneakyavclient$draw();
-        }
+        if (moving.isEmpty()) return;
         access.sneakyavclient$animations(moving);
+        try {
+            access.sneakyavclient$draw();
+        } finally {
+            access.sneakyavclient$animations(List.of());
+        }
+    }
+
+    /** To the next frame. Sodium draws only those of textures that were asked for since the last one. */
+    private void next(Slot slot) {
+        atlas.getSprite(slot.sprite.contents().name());
+        slot.frames.tick();
     }
 
     /** All moving textures started at the same moment, so that several of one model keep step. */
@@ -614,7 +623,8 @@ public final class ItemSheet {
                 slot.cycle++;
             } while ((frames.sneakyavclient$frame() != 0 || frames.sneakyavclient$subFrame() != 0) && slot.cycle < 1_000_000);
         }
-        for (long i = ticks % slot.cycle; i > 0; i--) slot.frames.tick();
+        for (long i = (ticks - 1) % slot.cycle; i > 0; i--) slot.frames.tick();
+        next(slot);
         frames.sneakyavclient$dirty(true);
     }
 

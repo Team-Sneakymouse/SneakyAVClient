@@ -12,7 +12,7 @@ public final class ReliefMixins implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String target, String mixin) {
-        if (mixin.contains(".sheet.")) return has("com/mojang/renderpearl/api/textures/GpuTexture.class"); // 26.4
+        if (mixin.contains(".sheet.")) return has("net/minecraft/client/renderer/texture/TextureResources.class"); // 26.4
         boolean models = mixin.endsWith(".ItemModelMixin") || mixin.endsWith(".ModelElementsMixin") || mixin.endsWith(".QuadCollectionAccessor");
         return !models || has("net/minecraft/client/resources/model/geometry/ItemQuads.class"); // 26.3
     }
