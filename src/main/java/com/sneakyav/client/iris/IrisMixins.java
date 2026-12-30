@@ -9,6 +9,8 @@ import java.util.List;
 public final class IrisMixins extends VideoMixinPlugin {
     @Override
     public List<String> getMixins() {
-        return FabricLoader.getInstance().isModLoaded("iris") ? List.of("ShadowRendererMixin") : null;
+        // nobody else asks shouldApplyMixin about what is named here
+        boolean apply = FabricLoader.getInstance().isModLoaded("iris") && shouldApplyMixin(null, null);
+        return apply ? List.of("ShadowRendererMixin") : null;
     }
 }
