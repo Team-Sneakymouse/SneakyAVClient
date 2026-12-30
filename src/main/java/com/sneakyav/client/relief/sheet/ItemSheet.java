@@ -2,8 +2,11 @@ package com.sneakyav.client.relief.sheet;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.frontend.FrontendCommandEncoder;
@@ -36,6 +39,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -52,8 +56,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * The items' texture sheet with only the textures that have been seen. Minecraft puts all of them on it, and every frame of
  * the moving ones beside it, which with LoM's packs is 1.5 GB of graphics memory for 14,000 textures of which a
  * player sees a few hundred. Here one comes onto the sheet when an item that has it is first drawn, a moment
- * later if it is large. When the sheet is full, what nobody has seen for some time goes, and if that isn't enough the
- * sheet gets larger. The frames of moving textures are there only while somebody sees them.
+ * later if it is large. When the sheet is full it is made again between two frames, without what nobody has seen for some
+ * time, and larger if that isn't enough. The frames of moving textures are there only while somebody sees them.
  *
  * <p>Models are made for the place that Minecraft gives each texture, on a sheet that is never made;
  * {@link PackedQuads} asks here for the real place when a model is drawn. ModelEngine's textures, which Minecraft has on
@@ -83,7 +87,13 @@ public final class ItemSheet {
     /** Milliseconds before a texture that there was no room for is tried again. */
     private static final long REFUSED = 5_000;
 
+    private static final Comparator<Slot> TALLEST = Comparator.comparingInt((Slot slot) -> -slot.fullHeight()).thenComparingInt(slot -> -slot.fullWidth());
+    /** To draw with, to draw on and to copy both ways. */
+    private static final int USAGE = GpuTexture.USAGE_COPY_DST | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_RENDER_ATTACHMENT;
+
     private static final ExecutorService READERS = readers();
+    /** Held while textures move, and by whoever reads where they are. */
+    private static final Object MOVING = new Object();
     private static volatile int generation;
     /** Milliseconds, as of this tick. Any thread. */
     private static volatile long now = System.nanoTime() / 1_000_000;
@@ -102,16 +112,21 @@ public final class ItemSheet {
     private int width, height;
     private Shelves shelves;
     private long quick;
-    /** When there was last no room even on a sheet made again, and for how many pixels. */
-    private long full = Long.MIN_VALUE / 2;
-    private long fullFor;
+    /** Read, but the sheet has no room until it is made again. */
+    private final List<Slot.Read> waiting = new ArrayList<>();
+    /** How many of {@link #SIZES} the graphics card can make. */
+    private int sizes;
     /** As often as Minecraft has moved its textures on. */
     private long ticks;
 
-    private record Old(TextureResources texture, GpuTextureView[] views, long since) {
+    /** With a view of each size of it, as Minecraft has them. */
+    private record Made(TextureResources texture, GpuTextureView[] views) {
+    }
+
+    private record Old(Made sheet, long since) {
         void close() {
-            for (GpuTextureView view : views) view.close();
-            texture.close();
+            for (GpuTextureView view : sheet.views) view.close();
+            sheet.texture.close();
         }
     }
 
@@ -140,6 +155,12 @@ public final class ItemSheet {
                     if (slot != null && slot.state != Slot.State.THERE) slot.sheet.show(slot);
                 }
             }
+            synchronized (MOVING) {
+                return point(quads);
+            }
+        }
+
+        private static boolean point(BakedQuad[] quads) {
             boolean all = true;
             for (int i = 0; i < quads.length; i++) {
                 BakedQuad quad = quads[i];
@@ -182,7 +203,10 @@ public final class ItemSheet {
         access.sneakyavclient$names(Map.copyOf(planned.regions()));
         access.sneakyavclient$sprites(List.copyOf(planned.regions().values()));
         access.sneakyavclient$missing(planned.missing());
-        make(SIZES[0][0], SIZES[0][1]);
+        int largest = atlas.maxSupportedTextureSize();
+        while (sizes < SIZES.length && SIZES[sizes][0] <= largest && SIZES[sizes][1] <= largest) sizes++;
+        use(make(SIZES[0]), SIZES[0], new Shelves(SIZES[0][0], SIZES[0][1]));
+        shelves.put(1, 1); // stays clear, for what isn't there yet
         for (TextureAtlasSprite sprite : planned.regions().values()) {
             Slot slot = new Slot(this, sprite, planned.width(), planned.height());
             ((Slot.Holder) sprite).sneakyavclient$slot(slot);
@@ -211,6 +235,8 @@ public final class ItemSheet {
         old.forEach(Old::close);
         old.clear();
         for (Slot.Read read; (read = reads.poll()) != null; ) read.close();
+        waiting.forEach(Slot.Read::close);
+        waiting.clear();
     }
 
     int width() {
@@ -242,7 +268,7 @@ public final class ItemSheet {
         slot.seen = now;
         if (closed) return;
         if (!reads.isEmpty() && mayWrite()) arrive();
-        if (slot.reading || slot.broken || slot.state == Slot.State.THERE && (!slot.animated() || slot.frames != null)) return;
+        if (slot.reading || slot.broken || slot.state == Slot.State.THERE && (!slot.animated() || slot.still || slot.frames != null)) return;
         if (slot.state != Slot.State.THERE && now - slot.refused < REFUSED) return;
         slot.reading = true;
         if (slot.state != Slot.State.THERE) slot.state = Slot.State.COMING;
@@ -284,12 +310,17 @@ public final class ItemSheet {
     private static NativeImage framed(NativeImage picture, int width, int height, int padding) {
         int from = picture.getWidth(), across = width + 2 * padding, down = height + 2 * padding;
         NativeImage framed = new NativeImage(NativeImage.Format.RGBA, across, down, false);
-        IntBuffer in = MemoryUtil.memIntBuffer(picture.getPointer(), from * picture.getHeight()), out = MemoryUtil.memIntBuffer(framed.getPointer(), across * down);
-        for (int y = 0; y < down; y++) {
-            int row = Math.clamp(y - padding, 0, height - 1) * from;
-            for (int x = 0; x < across; x++) out.put(y * across + x, in.get(row + Math.clamp(x - padding, 0, width - 1)));
+        try {
+            IntBuffer in = MemoryUtil.memIntBuffer(picture.getPointer(), from * picture.getHeight()), out = MemoryUtil.memIntBuffer(framed.getPointer(), across * down);
+            for (int y = 0; y < down; y++) {
+                int row = Math.clamp(y - padding, 0, height - 1) * from;
+                for (int x = 0; x < across; x++) out.put(y * across + x, in.get(row + Math.clamp(x - padding, 0, width - 1)));
+            }
+            return framed;
+        } catch (RuntimeException e) {
+            framed.close();
+            throw e;
         }
-        return framed;
     }
 
     /** Puts what has been read on the sheet. */
@@ -299,12 +330,41 @@ public final class ItemSheet {
 
     private void arrive(Slot.Read read) {
         Slot slot = read.slot();
+        if (read.error() == null && read.first() != null && slot.state != Slot.State.THERE) {
+            Shelves.Place place = shelves.put(slot.fullWidth(), slot.fullHeight());
+            if (place == null && !possible(slot)) {
+                slot.broken = true;
+                LOG.warn("The texture {} is too large for the graphics card", slot.sprite.contents().name());
+                arrived(new Slot.Read(slot, null, null));
+                read.close();
+                return;
+            }
+            if (place == null) { // what is being drawn just now counts on everything staying where it is
+                waiting.add(read);
+                return;
+            }
+            move(slot, place);
+        }
+        arrived(read);
+    }
+
+    /** Whether it would fit on the largest sheet if nothing else were there. */
+    private boolean possible(Slot slot) {
+        int[] largest = SIZES[sizes - 1];
+        Shelves empty = new Shelves(largest[0], largest[1]);
+        empty.put(1, 1);
+        return empty.fits(slot.fullWidth(), slot.fullHeight());
+    }
+
+    /** It has its place, unless it was given up. */
+    private void arrived(Slot.Read read) {
+        Slot slot = read.slot();
         slot.reading = false;
         SpriteContents contents = slot.sprite.contents();
         try {
             if (read.error() != null) throw read.error();
             if (slot.state != Slot.State.THERE) {
-                if (read.first() == null || !place(slot)) {
+                if (read.first() == null) {
                     slot.state = Slot.State.AWAY;
                     return;
                 }
@@ -313,39 +373,15 @@ public final class ItemSheet {
                 slot.came = now;
                 there.add(slot);
             }
-            if (slot.animated() && slot.frames == null && now - slot.seen < FRAMES) start(slot);
+            if (slot.animated() && !slot.still && slot.frames == null && now - slot.seen < FRAMES) start(slot);
         } catch (Throwable e) {
             slot.broken = true;
+            if (slot.state != Slot.State.THERE) away(slot);
             LOG.warn("Couldn't show the texture {}", contents.name(), e);
         } finally {
             read.close();
             SpriteImages.release(contents);
         }
-    }
-
-    private boolean place(Slot slot) {
-        Shelves.Place place = shelves.put(slot.fullWidth(), slot.fullHeight());
-        if (place == null) {
-            long pixels = (long) slot.fullWidth() * slot.fullHeight();
-            boolean known = now - full < REFUSED && pixels >= fullFor;
-            if (known || !again(slot)) {
-                slot.refused = now;
-                if (known) return false;
-                full = now;
-                fullFor = pixels;
-                LOG.warn("No room for the texture {} with {} others", slot.sprite.contents().name(), there.size());
-                int largest = atlas.maxSupportedTextureSize();
-                if (slot.fullWidth() > largest || slot.fullHeight() > largest) {
-                    slot.broken = true;
-                    full = Long.MIN_VALUE / 2; // says nothing about others
-                }
-                return false;
-            }
-            place = shelves.put(slot.fullWidth(), slot.fullHeight());
-            if (place == null) return false;
-        }
-        move(slot, place);
-        return true;
     }
 
     private void move(Slot slot, Shelves.Place place) {
@@ -359,87 +395,133 @@ public final class ItemSheet {
         ((Slot.Holder) slot.sprite).sneakyavclient$move(0, 0, 0, 1, 1, width, height);
     }
 
-    /** Makes the sheet again without what nobody has seen lately, and larger if it has to be, with room for {@code more}. */
-    private boolean again(Slot more) {
-        for (long unseen : UNSEEN) {
-            List<Slot> stay = there.stream().filter(slot -> now - slot.seen < unseen)
-                    .sorted(Comparator.comparingInt((Slot slot) -> -slot.fullHeight()).thenComparingInt(slot -> -slot.fullWidth())).toList();
-            long pixels = (long) more.fullWidth() * more.fullHeight();
-            for (Slot slot : stay) pixels += (long) slot.fullWidth() * slot.fullHeight();
-            int largest = atlas.maxSupportedTextureSize();
-            for (int[] size : SIZES) {
-                if (size[0] > largest || size[1] > largest) break;
-                boolean last = size[0] == largest && size[1] == largest || size == SIZES[SIZES.length - 1];
-                if (pixels > (last ? 1 : FULL) * size[0] * size[1]) continue;
-                Shelves planned = new Shelves(size[0], size[1]);
-                planned.put(1, 1);
-                List<Shelves.Place> places = new ArrayList<>(stay.size());
-                for (Slot slot : stay) {
-                    Shelves.Place place = planned.put(slot.fullWidth(), slot.fullHeight());
-                    if (place == null) break;
-                    places.add(place);
-                }
-                if (places.size() < stay.size() || !planned.fits(more.fullWidth(), more.fullHeight())) continue;
-                if (again(size, planned, stay, places)) return true;
-                break; // nor for a larger one
-            }
+    /** Makes the sheet again with room for all that wait. Only between two frames: textures move. */
+    private void makeRoom() {
+        waiting.removeIf(read -> {
+            if (now - read.slot().seen < UNSEEN[2]) return false;
+            arrived(new Slot.Read(read.slot(), null, null));
+            read.close();
+            return true;
+        });
+        if (waiting.isEmpty()) return;
+        List<Slot> come = waiting.stream().map(Slot.Read::slot).sorted(TALLEST).toList();
+        boolean room = false;
+        for (int unseen = 0; unseen < UNSEEN.length && !room; unseen++) {
+            for (int size = 0; size < sizes && !room; size++) room = again(SIZES[size], UNSEEN[unseen], come, size == sizes - 1 ? 1 : FULL, false);
         }
-        return false;
+        if (!room) again(SIZES[sizes - 1], UNSEEN[2], come, 1, true); // for as many as possible
+        for (Slot.Read read : waiting) {
+            Slot slot = read.slot();
+            if (slot.placed) {
+                arrived(read);
+            } else {
+                slot.refused = now;
+                LOG.warn("No room for the texture {} with {} others", slot.sprite.contents().name(), there.size());
+                arrived(new Slot.Read(slot, null, null));
+                read.close();
+            }
+            slot.placed = false;
+        }
+        waiting.clear();
     }
 
-    private boolean again(int[] size, Shelves planned, List<Slot> stay, List<Shelves.Place> places) {
-        Old before = new Old(access.sneakyavclient$texture(), access.sneakyavclient$views(), now);
-        Shelves shelvesBefore = shelves;
-        int widthBefore = width, heightBefore = height;
+    /**
+     * Makes the sheet again, {@code size} large, without what hasn't been seen for {@code unseen} milliseconds and with places for {@code come}.
+     *
+     * @param some also if not all of {@code come} fit
+     * @return false if nothing has changed
+     */
+    private boolean again(int[] size, long unseen, List<Slot> come, double full, boolean some) {
+        List<Slot> stay = there.stream().filter(slot -> now - slot.seen < unseen).sorted(TALLEST).toList();
+        long pixels = 0;
+        for (Slot slot : stay) pixels += (long) slot.fullWidth() * slot.fullHeight();
+        if (!some) for (Slot slot : come) pixels += (long) slot.fullWidth() * slot.fullHeight();
+        if (pixels > full * size[0] * size[1]) return false;
+        Shelves planned = new Shelves(size[0], size[1]);
+        planned.put(1, 1);
+        Map<Slot, Shelves.Place> places = new LinkedHashMap<>();
+        for (Slot slot : stay) {
+            Shelves.Place place = planned.put(slot.fullWidth(), slot.fullHeight());
+            if (place == null) return false;
+            places.put(slot, place);
+        }
+        for (Slot slot : come) {
+            Shelves.Place place = planned.put(slot.fullWidth(), slot.fullHeight());
+            if (place != null) places.put(slot, place);
+            else if (!some) return false;
+        }
+        if (places.size() == stay.size()) return false;
+
+        TextureResources before = access.sneakyavclient$texture();
+        Made made = null;
         try {
-            make(size[0], size[1]);
-            for (int i = 0; i < stay.size(); i++) {
-                Slot slot = stay.get(i);
-                Shelves.Place place = places.get(i);
-                encoder().copyTextureToTexture(before.texture.texture(), texture(), 0, place.x(), place.y(), slot.atX, slot.atY, slot.fullWidth(), slot.fullHeight());
+            made = make(size);
+            for (Slot slot : stay) {
+                Shelves.Place place = places.get(slot);
+                encoder().copyTextureToTexture(before.texture(), made.texture.texture(), 0, place.x(), place.y(), slot.atX, slot.atY, slot.fullWidth(), slot.fullHeight());
             }
-        } catch (RuntimeException | OutOfMemoryError e) { // the graphics card has no room for both: go on with the one there is
+        } catch (RuntimeException | OutOfMemoryError e) { // no room for both on the graphics card: go on with the one there is
             LOG.warn("Couldn't make a sheet of {}x{} for item textures", size[0], size[1], e);
-            if (access.sneakyavclient$texture() != before.texture) old.add(new Old(access.sneakyavclient$texture(), access.sneakyavclient$views(), now));
-            access.sneakyavclient$texture(before.texture);
-            access.sneakyavclient$views(before.views);
-            access.sneakyavclient$width(widthBefore);
-            access.sneakyavclient$height(heightBefore);
-            access.sneakyavclient$textures().registerProvider(atlas.location(), new ExternalTextureProvider(before.texture));
-            width = widthBefore;
-            height = heightBefore;
-            shelves = shelvesBefore;
+            if (made != null) old.add(new Old(made, now));
+            if (sizes > 1 && size == SIZES[sizes - 1]) sizes--;
             return false;
         }
-        old.add(before);
-        generation++; // for whoever asks from another thread meanwhile
-        shelves = planned;
-        for (int i = 0; i < stay.size(); i++) {
-            Slot slot = stay.get(i);
-            move(slot, places.get(i));
-            if (slot.framesInfo != null) info(slot);
-        }
+        old.add(new Old(new Made(before, access.sneakyavclient$views()), now));
         Set<Slot> gone = new HashSet<>(there);
         stay.forEach(gone::remove);
-        for (Slot slot : gone) {
-            stop(slot);
-            away(slot);
-        }
         there.clear();
         there.addAll(stay);
-        generation++;
-        LOG.info("Item textures: {} of {} on a sheet of {}x{}", there.size(), access.sneakyavclient$sprites().size(), width, height);
+        gone.forEach(this::stop);
+        synchronized (MOVING) {
+            use(made, size, planned);
+            gone.forEach(this::away);
+            places.forEach(this::move);
+            generation++;
+        }
+        for (Slot slot : come) slot.placed = places.containsKey(slot);
+        for (Slot slot : stay) {
+            if (slot.framesInfo == null) continue;
+            try {
+                info(slot);
+            } catch (RuntimeException | OutOfMemoryError e) {
+                LOG.warn("Couldn't move the texture {}", slot.sprite.contents().name(), e);
+                stop(slot); // starts again when it is seen
+            }
+        }
+        LOG.info("Item textures: {} of {} on a sheet of {}x{}", places.size(), access.sneakyavclient$sprites().size(), width, height);
         return true;
     }
 
-    /** A new, clear sheet. */
-    private void make(int width, int height) {
-        access.sneakyavclient$create(width, height, 0);
-        this.width = width;
-        this.height = height;
-        shelves = new Shelves(width, height);
-        shelves.put(1, 1); // stays clear, for what isn't there yet
-        encoder().clearColorTexture(texture(), new Vector4f());
+    /** A new, clear sheet. Leaves nothing behind if it can't be made. */
+    private Made make(int[] size) {
+        GpuDevice device = RenderSystem.getDevice();
+        GpuTexture texture = device.createTexture(() -> "SneakyAV items", USAGE, GpuFormat.RGBA8_UNORM, size[0], size[1], 1, 1);
+        GpuTextureView view = null, level = null;
+        try {
+            view = device.createTextureView(texture);
+            level = device.createTextureView(texture, 0, 1);
+            encoder().clearColorTexture(texture, new Vector4f());
+            return new Made(new TextureResources(texture, view, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST)), new GpuTextureView[] {level});
+        } catch (RuntimeException | OutOfMemoryError e) {
+            if (level != null) level.close();
+            if (view != null) view.close();
+            texture.close();
+            throw e;
+        }
+    }
+
+    /** Makes it the one that Minecraft draws items with. */
+    private void use(Made made, int[] size, Shelves shelves) {
+        this.shelves = shelves;
+        width = size[0];
+        height = size[1];
+        access.sneakyavclient$texture(made.texture);
+        access.sneakyavclient$views(made.views);
+        access.sneakyavclient$width(width);
+        access.sneakyavclient$height(height);
+        access.sneakyavclient$maxMipLevel(0);
+        access.sneakyavclient$mipLevels(1);
+        access.sneakyavclient$textures().registerProvider(atlas.location(), new ExternalTextureProvider(made.texture));
     }
 
     private GpuTexture texture() {
@@ -460,10 +542,16 @@ public final class ItemSheet {
 
     /** Makes the frames of a moving texture. */
     private void start(Slot slot) {
-        info(slot);
-        slot.frames = slot.sprite.contents().createAnimationState(slot.framesInfo.slice(0, infoSize()), infoSize());
-        slot.tick = -1;
-        if (slot.frames == null) stop(slot);
+        try {
+            info(slot);
+            slot.frames = slot.sprite.contents().createAnimationState(slot.framesInfo.slice(0, infoSize()), infoSize());
+            slot.tick = -1;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            slot.still = true;
+            LOG.warn("The texture {} can't move", slot.sprite.contents().name(), e);
+        } finally {
+            if (slot.frames == null) stop(slot);
+        }
     }
 
     /** Tells the graphics card where the frames go. */
@@ -537,6 +625,7 @@ public final class ItemSheet {
         if (sheet == null) return;
         sheet.quick = 0;
         sheet.arrive();
+        if (!sheet.waiting.isEmpty()) sheet.makeRoom();
         while (!sheet.old.isEmpty() && now - sheet.old.peek().since > OLD) sheet.old.poll().close();
         for (Slot slot : sheet.there) if (slot.frames != null && now - slot.seen > FRAMES) sheet.stop(slot);
     }

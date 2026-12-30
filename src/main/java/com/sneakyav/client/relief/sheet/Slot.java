@@ -43,6 +43,8 @@ public final class Slot {
     /** When there was last no room for it. */
     long refused = Long.MIN_VALUE / 2;
     boolean reading;
+    /** Has a place on the sheet that was just made. */
+    boolean placed;
     /** Has been made smaller, if the player wants that. */
     volatile boolean sized;
 
@@ -54,6 +56,8 @@ public final class Slot {
     long tick;
     /** Its picture couldn't be read. */
     boolean broken;
+    /** Its frames couldn't be made: the first one stays. */
+    boolean still;
 
     Slot(ItemSheet sheet, TextureAtlasSprite sprite, int sheetWidth, int sheetHeight) {
         this.sheet = sheet;

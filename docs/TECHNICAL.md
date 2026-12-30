@@ -157,65 +157,48 @@ The menu reaches voice chat's screens and volumes through its internal classes (
 
 ## Less memory for resource packs
 
-Works on every server and by itself. Measured on 2026-12-29 on Minecraft 26.4 at the title screen, with the production
-content of that day's `craftengine-resources` (without ModelEngine's packs), on a computer without a graphics card, so
-graphics memory is counted too:
+Works on every server and by itself. Measured on 2026-12-30 on Minecraft 26.4 at the title screen, with that day's production content of
+`craftengine-resources` and ModelEngine's pack for the 4,901 live blueprints, 4 GB for Java and the launcher's Java arguments,
+on a computer without a graphics card, so graphics memory is counted too:
 
-| | Memory | Java part of it |
-|---|---|---|
-| Without | 9.4 GB | 1.22 GB |
-| Fonts and item pictures | 6.8 GB | 1.03 GB |
-| And item models | 5.7 GB | 0.58 GB |
-| No pack, to compare | 1.6 GB | |
-
-Loading takes as long as before. The highest point, for a moment while loading, goes from 9.7 to 8.2 GB.
+@TABLE@
 
 - **Font images** are let go once their letters are measured. The PNG stays, once for all fonts that use it, and is
   decoded again when a letter is drawn for the first time. Copies on the graphics card are kept up to 32 MB together.
 - **Font tables** take what their letters need, not 17 KB per image.
 - **Font textures**: Minecraft gives every font a texture of 256 KB for the box of a missing letter, also when nobody sees
   the font. Fonts share that one, and get their own with their first letter.
-- **Item pictures** are on the graphics card once loaded, so their copies in memory are let go a few seconds after the loading screen is
-  gone. If something reads one later, it is decoded from its pack again. So are those of ModelEngine's models,
-  with their smaller copies for far away. Blocks keep theirs, because map mods read them while playing.
 - **Item models** (26.3 and later) are kept packed, at about a fifth of their size, and unpacked when first drawn. Places
-  that name the same model share it. Unpacked ones go again when Java runs short of memory.
+  that name the same model share it. Unpacked ones go again when Java runs short of memory. The boxes they are made from
+  are packed as soon as they are read (`PackedElements`): with 100,000 models those alone filled 2 GB while loading.
 - **Freed memory** goes back to the computer once the loading screen is gone. Minecraft's memory library would keep it.
 
-**Item textures** (Settings, off unless the player picks it) is for computers short of graphics memory. Minecraft puts all
-item textures on one sheet whose sizes are powers of two, and keeps every frame of moving ones beside it. The setting halves
-textures until the sheet is small enough:
+**The items' sheet** (26.4, `relief/sheet`). Minecraft puts the textures of all items on one sheet, 16384×16384 or 1 GB with LoM's packs, and
+every frame of the moving ones beside it, another 470 MB. With the mod the sheet starts at 2048×2048 and holds what has been seen:
 
-| | Memory | Sheet | Halved, of 14,470 |
-|---|---|---|---|
-| Full | 5.6 GB | 16384×16384, 1 GB | none |
-| Smaller | 4.6 GB | 16384×8192, 512 MB | 4,193 |
-| Smallest | 3.8 GB | 8192×8192, 256 MB | 6,265 |
+- Models are made for the place Minecraft planned for each texture, on a sheet that is never made. `PackedQuads` asks
+  `Places` for the real place when a model is drawn, and again when the sheet has changed.
+- A texture comes when an item with it is first drawn: at once if it is small, a moment later from another thread if it
+  is large. Icons in menus, which Minecraft draws once and keeps, are drawn again until all their textures are there.
+- When there is no room the sheet is made again between two frames, without textures nobody has seen for 5 minutes, and larger
+  if that isn't enough. If nothing helps, textures unseen for 1 minute go, then for 5 seconds.
+- Frames of moving textures exist while somebody sees them and 20 seconds longer. All count from the same moment, so
+  textures that belong together keep step.
+- ModelEngine's textures, which Minecraft puts on the blocks' sheet, are on this one too. A model that uses both
+  ModelEngine's and block textures can't be made then; none of LoM's does.
+- A picture is decoded while loading only to see where it is clear (`AlphaBits`), and again when it comes onto the sheet.
 
-Those that suffer least come first, judged by their worst spots (`Halves.damage`): letters a pixel thick are lost when
-halved, large lettering isn't. No texture is halved twice, and none of 32×32 or less at all. So Smaller leaves small text alone, and
-with Smallest some of it gets rough. A pack with a small sheet isn't changed.
+Before 26.4 the sheet is Minecraft's, and pictures are let go once they are on the graphics card. If something reads one
+later, it is decoded from its pack again. Blocks keep theirs, because map mods read them while playing.
 
-ModelEngine's textures are on the blocks' sheet. Only Smallest halves them, until that sheet has 8192×4096 pixels, which is as small
-as LoM's models get and saves 170 MB. It shows: many faces of these models use a pixel or two, and about one face in eight comes
-out in a clearly different color (one in six on vehicles). Faces lose their eyes and small lettering goes. Textures with the most
-fine detail are left alone, and so are those whose half would have an awkward size: Minecraft makes smaller copies of all block
-textures for far away, and only as often as the most awkward one on the sheet can be halved.
+**Item textures** (Settings, off unless the player picks it) is for computers short of graphics memory all the same. *Smaller* halves about two thirds of the
+large item textures when they come onto the sheet, *Smallest* nearly all of them and most of ModelEngine's. Those that suffer least are halved, judged by their worst spots
+(`Halves.damage`): letters a pixel thick are lost when halved, large lettering isn't. None is halved twice, and none
+of 32×32 or less at all. So Smaller leaves small text alone, and with Smallest some of it gets rough and creatures lose fine
+detail such as eyes. Before 26.4 it halves until Minecraft's sheet is a power of two smaller. The packs load again when the menu closes.
 
-Measured on 2026-12-30 with ModelEngine's pack for the 4,901 live blueprints added, live Java objects and everything outside
-Java together:
-
-| | Memory | Blocks' sheet | Items' sheet |
-|---|---|---|---|
-| Without the mod | 9.0 GB | 8192×8192 | 16384×16384 |
-| Full | 5.1 GB | 8192×8192 | 16384×16384 |
-| Smaller | 4.2 GB | 8192×8192 | 16384×8192 |
-| Smallest | 3.0 GB | 8192×4096 | 8192×8192 |
-
-The packs load again when the menu closes.
-
-To compare: `-Dsneakyav.fonts=vanilla`, `-Dsneakyav.sprites=vanilla` and `-Dsneakyav.models=vanilla` in the launcher's Java arguments switch
-these off.
+To compare: `-Dsneakyav.sheet=vanilla`, `-Dsneakyav.fonts=vanilla`, `-Dsneakyav.sprites=vanilla` and `-Dsneakyav.models=vanilla` in the launcher's Java
+arguments switch these off.
 
 ## Creatures
 

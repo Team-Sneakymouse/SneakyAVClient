@@ -53,8 +53,11 @@ public interface TextureAtlasAccessor {
     @Accessor("textureManager")
     TextureManager sneakyavclient$textures();
 
-    @Invoker("createTexture")
-    void sneakyavclient$create(int width, int height, int mipLevel);
+    @Accessor("maxMipLevel")
+    void sneakyavclient$maxMipLevel(int level);
+
+    @Accessor("mipLevelCount")
+    void sneakyavclient$mipLevels(int count);
 
     @Invoker("uploadAnimationFrames")
     void sneakyavclient$draw();
