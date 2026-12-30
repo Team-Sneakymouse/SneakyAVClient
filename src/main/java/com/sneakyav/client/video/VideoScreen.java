@@ -62,6 +62,9 @@ final class VideoScreen implements AutoCloseable {
     private volatile String rendition;
     private String lastWant;
     private long lastWantAt;
+    /** When the last new picture was made, and what the server was last told of it, and when. */
+    private long pictureAt, toldAt;
+    private boolean told;
     private int refW, refH, maxW, maxH;
     private Identifier quadTexture;
     private boolean bound;
@@ -134,6 +137,7 @@ final class VideoScreen implements AutoCloseable {
         http = httpSource;
         rendition = null;
         lastWant = null;
+        told = false; // the server knows nothing of the new playback
         failed = null;
         gpuErrorsInARow = 0;
         quadFresh = false;
@@ -350,6 +354,17 @@ final class VideoScreen implements AutoCloseable {
             lastWantAt = now;
             send.accept(new VideoMessage.Want(screen.id(), want));
         }
+        if (bound && play.manifest().live() && now - pictureAt > STALE_MS) {
+            // a live picture never stands still for that long: it doesn't come any more, so the maps show again
+            unbindMaps();
+            bound = false;
+        }
+        boolean shows = bound && rendition != null;
+        if (push != null && showingDue(shows, told, toldAt, now)) {
+            told = shows;
+            toldAt = now;
+            send.accept(new VideoMessage.Showing(screen.id(), play.playback(), shows));
+        }
         if (player != null) taken = player.take();
     }
 
@@ -359,6 +374,14 @@ final class VideoScreen implements AutoCloseable {
     /** Whether to send [want] now: when it changed, and again every [WANT_REPEAT_MS] (the server ignores a repeat). */
     static boolean wantDue(String want, String last, long lastAt, long now) {
         return !want.equals(last) || now - lastAt >= WANT_REPEAT_MS;
+    }
+
+    /** A live picture this old isn't shown any more. */
+    static final long STALE_MS = 1500;
+
+    /** Whether to say [shows] now: when it changed, and while it does again every {@link VideoMessage#SHOWING_EVERY_MS}. */
+    static boolean showingDue(boolean shows, boolean told, long toldAt, long now) {
+        return shows != told || shows && now - toldAt >= VideoMessage.SHOWING_EVERY_MS;
     }
 
     /** The box around all four corners (two opposite ones miss parts of a rotated or tilted screen). */
@@ -404,6 +427,7 @@ final class VideoScreen implements AutoCloseable {
         // a good frame: a new picture uploaded and converted, and for a quad its geometry through too (submit). Drawing
         // the old texture again proves nothing
         if (converted) {
+            pictureAt = System.currentTimeMillis();
             if (mapScreen()) gpuErrorsInARow = 0;
             else quadFresh = true;
         }

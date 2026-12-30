@@ -140,6 +140,22 @@ class VideoModuleTest {
     }
 
     @Test
+    void theServerHearsAtOnceWhenVideoShowsOrStopsAndOnlyNowAndThenBetween() {
+        boolean told = false;
+        long at = 0;
+        List<String> said = new ArrayList<>();
+        for (long now = 0; now <= 4000; now += 50) {
+            boolean shows = now >= 500 && now < 3000;
+            if (VideoScreen.showingDue(shows, told, at, now)) {
+                said.add((shows ? "on " : "off ") + now);
+                told = shows;
+                at = now;
+            }
+        }
+        assertEquals(List.of("on 500", "on 1500", "on 2500", "off 3000"), said);
+    }
+
+    @Test
     void aPlayRefusedBecauseNoLookupCanBeQueuedLeavesNoScreen() {
         List<VideoMessage> sent = new ArrayList<>();
         VideoModule m = module(cache, sent, "127.0.0.1");

@@ -42,6 +42,7 @@ class ProtocolVectorsTest {
         m.put("segment", new VideoMessage.Segment(7, "s360", 12, 32768, -1, 0x1112131415161718L, new byte[]{1, 2, 3}).encode());
         m.put("frame", new VideoMessage.Frame(7, "s360", 360, new byte[]{9}).encode());
         m.put("want", new VideoMessage.Want(7, "").encode());
+        m.put("showing", new VideoMessage.Showing(7, 3, true).encode());
         m.put("token", new VideoMessage.Token(7, "abc.456.z").encode());
         m.put("reset", new CoreMessage.Reset().encode());
         m.put("mark", new VideoMessage.Mark(0x0102030405060708L).encode());

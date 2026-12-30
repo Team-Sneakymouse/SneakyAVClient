@@ -47,7 +47,7 @@ mixin). `protocol/`, `media/` and `decode/` don't import Minecraft.
 `sneakyav:core`: HELLO (protocol version, mod version, one entry per module with caps and limits), WELCOME
 (modules the server turns on), PING / PONG, STATUS (numbers for `/sneakyav status`), RESET (the plugin started
 again: drop everything, say HELLO; handled at most once a second, later ones are put off, never dropped).
-`sneakyav:video`: SCREEN, PLAY, STOP, SEGMENT (push), WANT (push screens only: rendition or "" = paused; sent when it changes and again every 2 s, as the server may drop one), TRANSPORT_FAILED (with the number of the PLAY it is about), TOKEN
+`sneakyav:video`: SCREEN, PLAY, STOP, SEGMENT (push), WANT (push screens only: rendition or "" = paused; sent when it changes and again every 2 s, as the server may drop one), SHOWING (push screens only: whether its video is on the screen now, so the server can leave out the maps' own pictures; a live picture that hasn't changed for 1.5 s comes off the maps), TRANSPORT_FAILED (with the number of the PLAY it is about), TOKEN
 (a fresh origin token), MARK / ACK (push flow control: after the server's MARK the client acks its running count of
 SEGMENT bytes with the tag of the chunk that ended there, about every 64 KiB, at each segment's end and within
 250 ms of any bytes not acked yet; every chunk counts, for any screen, kept or dropped, and the count belongs to the

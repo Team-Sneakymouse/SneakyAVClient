@@ -21,6 +21,9 @@ import java.util.List;
  * c->s TRANSPORT_FAILED(screen, transport, reason, playback)   the client can't reach the origin; the server re-plays
  *                                                       by PUSH. {@code playback} is that of the PLAY it failed for: the
  *                                                       server ignores one for a playback the screen no longer has
+ * c->s SHOWING(screen, playback, on)                    whether a pushed screen shows its video now: when that changes, and
+ *                                                       while it does again every {@link #SHOWING_EVERY_MS}. The server
+ *                                                       needn't send them the maps' own pictures meanwhile
  * s->c MARK(epoch)                                      PUSH flow control: count SEGMENT bytes from here, under this epoch
  * c->s ACK(epoch, bytes, tag)                           SEGMENT data bytes received since that MARK, and the tag of the
  *                                                       chunk that ended at that count (the epoch itself for 0 bytes)
@@ -39,7 +42,7 @@ import java.util.List;
  * timestamps say. Every viewer shows frame {@code floor((serverNow - startServerNanos) * fps)}.
  */
 public sealed interface VideoMessage {
-    int SCREEN = 0, PLAY = 1, STOP = 2, SEGMENT = 3, FRAME = 4, WANT = 5, TRANSPORT_FAILED = 6, TOKEN = 7, MARK = 8, ACK = 9;
+    int SCREEN = 0, PLAY = 1, STOP = 2, SEGMENT = 3, FRAME = 4, WANT = 5, TRANSPORT_FAILED = 6, TOKEN = 7, MARK = 8, ACK = 9, SHOWING = 10;
 
     /** Module id and version in the handshake. */
     String MODULE = "video";
@@ -49,6 +52,8 @@ public sealed interface VideoMessage {
     int CAP_AV1 = 1, CAP_MAPS = 2, CAP_QUADS = 4, CAP_HTTP = 8, CAP_PUSH = 16, CAP_ACK = 32;
     /** A client acks at least this often (SEGMENT data bytes), and within this long of any bytes it hasn't acked. */
     int ACK_EVERY = 64 * 1024, ACK_WITHIN_MS = 250;
+    /** How often a client says again that a screen shows its video. One not heard of for three times that shows none. */
+    int SHOWING_EVERY_MS = 1000;
     /** Limits of the video module, by index: max width, max height, max screens. */
     int LIMIT_MAX_WIDTH = 0, LIMIT_MAX_HEIGHT = 1, LIMIT_MAX_SCREENS = 2;
 
@@ -255,6 +260,18 @@ public sealed interface VideoMessage {
         }
     }
 
+    /** Whether {@code screen} shows the video of {@code playback} now. */
+    record Showing(int screen, int playback, boolean on) implements VideoMessage {
+        @Override
+        public byte[] encode() {
+            return AvProtocol.encode(SHOWING, out -> {
+                out.writeInt(screen);
+                out.writeInt(playback);
+                out.writeBoolean(on);
+            });
+        }
+    }
+
     /** Decodes one message; {@code null} for a type this version doesn't know. Throws on malformed input. */
     static VideoMessage decode(byte[] data) throws IOException {
         DataInputStream in = AvProtocol.in(data);
@@ -275,6 +292,7 @@ public sealed interface VideoMessage {
             case TOKEN -> new Token(in.readInt(), AvProtocol.readUTF(in));
             case MARK -> new Mark(in.readLong());
             case ACK -> new Ack(in.readLong(), in.readLong(), in.readLong());
+            case SHOWING -> new Showing(in.readInt(), in.readInt(), in.readBoolean());
             default -> null;
         };
         if (m != null) AvProtocol.end(in);
