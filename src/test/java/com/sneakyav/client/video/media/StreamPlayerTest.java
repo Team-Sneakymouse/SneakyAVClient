@@ -580,12 +580,18 @@ class StreamPlayerTest {
             };
         };
         FakeDecoder dec = new FakeDecoder();
-        long t0 = System.nanoTime();
-        try (StreamPlayer p = new StreamPlayer(schedule, source, () -> System.nanoTime() - t0, () -> true, new Semaphore(1),
+        AtomicLong clock = new AtomicLong(schedule.dueNanos(0)); // moved frame by frame, however slow the machine is
+        try (StreamPlayer p = new StreamPlayer(schedule, source, clock::get, () -> true, new Semaphore(1),
                 () -> "hi", () -> dec, () -> { }, 2, 15, "tagged")) {
-            p.release(await(p, 25)); // segments 0, 1 (lo) and 2 (hi) decoded
+            for (int f = 0; f <= 25; f++) { // segments 0, 1 (lo) and 2 (hi) decoded
+                clock.set(schedule.dueNanos(f));
+                p.release(await(p, f));
+            }
             assertTrue(dec.flushes >= 2, "flushed at each change, not only on a change of what was asked: " + dec.flushes);
-            p.release(await(p, 35));
+            for (int f = 26; f <= 35; f++) {
+                clock.set(schedule.dueNanos(f));
+                p.release(await(p, f));
+            }
             assertEquals("lo", p.segmentRendition);
         }
     }
