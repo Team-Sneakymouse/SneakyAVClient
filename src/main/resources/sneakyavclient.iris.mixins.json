@@ -1,0 +1,6 @@
+{
+	"required": false,
+	"package": "com.sneakyav.client.iris.mixin",
+	"plugin": "com.sneakyav.client.iris.IrisMixins",
+	"compatibilityLevel": "JAVA_25"
+}

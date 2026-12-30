@@ -14,7 +14,7 @@
 		"voicechat": ["com.sneakyav.client.audio.voice.SvcPlugin"]
 	},
 	"mixins": ["sneakyavclient.mixins.json", "sneakyavclient.relief.mixins.json",
-		"sneakyavclient.sheet.mixins.json", "sneakyavclient.video.mixins.json"],
+		"sneakyavclient.sheet.mixins.json", "sneakyavclient.video.mixins.json", "sneakyavclient.iris.mixins.json"],
 	"depends": {
 		"fabricloader": ">=0.19.3",
 		"minecraft": ">=26.2 <26.5-",

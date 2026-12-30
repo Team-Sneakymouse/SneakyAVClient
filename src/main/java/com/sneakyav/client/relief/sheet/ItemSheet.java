@@ -589,12 +589,14 @@ public final class ItemSheet {
 
     private void frames() {
         ticks++;
+        boolean go = SodiumExtra.moving();
         List<SpriteContents.AnimationState> moving = new ArrayList<>();
         for (Slot slot : there) {
-            if (slot.frames == null || now - slot.seen > STILL) continue;
-            if (slot.tick == ticks - 1) next(slot);
+            if (slot.frames == null || now - slot.seen > STILL || !go && slot.tick >= 0) continue; // the first one is always shown
+            if (!go) first(slot);
+            else if (slot.tick == ticks - 1) next(slot);
             else catchUp(slot);
-            slot.tick = ticks;
+            slot.tick = go ? ticks : 0;
             moving.add(slot.frames);
         }
         if (moving.isEmpty()) return;
@@ -612,11 +614,17 @@ public final class ItemSheet {
         slot.frames.tick();
     }
 
-    /** All moving textures started at the same moment, so that several of one model keep step. */
-    private void catchUp(Slot slot) {
+    private AnimationStateAccessor first(Slot slot) {
         AnimationStateAccessor frames = (AnimationStateAccessor) slot.frames;
         frames.sneakyavclient$frame(0);
         frames.sneakyavclient$subFrame(0);
+        frames.sneakyavclient$dirty(true);
+        return frames;
+    }
+
+    /** All moving textures started at the same moment, so that several of one model keep step. */
+    private void catchUp(Slot slot) {
+        AnimationStateAccessor frames = first(slot);
         if (slot.cycle == 0) {
             do {
                 slot.frames.tick();

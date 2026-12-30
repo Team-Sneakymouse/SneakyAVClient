@@ -229,6 +229,28 @@ sends each model once and then only what a creature plays, instead of every part
 - If a creature can't be drawn, the mod says so and gets ModelEngine's parts back.
 - Settings, "Download creatures: Off" goes back to ModelEngine's parts for all of them.
 
+## Other mods
+
+Tried on 26.4 with the packs LoM uses, with and without the items' sheet: the same pictures, apart from what moves.
+
+| With | How |
+|---|---|
+| Sodium 0.9.4, Iris 1.12.5, also on Vulkan | shader packs: Complementary Reimagined, BSL, MakeUp |
+| Sodium Extra, Reese's Sodium Options, Lithium, FerriteCore, ImmediatelyFast, EntityCulling, More Culling, Continuity, Entity Model Features, Entity Texture Features, BadOptimizations, Krypton, Dynamic FPS, 3D Skin Layers, Not Enough Animations, Zoomify | all at once, with Sodium and Iris |
+| Distant Horizons, Xaero's Minimap and World Map, AppleSkin, C2ME, Simple Voice Chat | all at once |
+| Voxy 0.2.21 with Sodium | on 26.3, as Voxy has nothing newer; it refuses to start with Iris 1.12 |
+
+Where a mod needs help:
+
+- **Iris** asks Minecraft how large a sheet is and shader packs light by it, so `ShaderPacks` tells it about the items' sheet. Shine
+  and bump textures that a pack has for items aren't used. What throws shadows is drawn apart from the frame, without Fabric's
+  event: `iris/mixin` adds the creatures there. Screens throw none unless they hang on maps.
+- **Sodium** draws only moving textures that were asked for since the last tick; `ItemSheet.next` asks for each.
+- **Sodium Extra** notes the texture of each moving one where Minecraft makes it, so ours go on outside of Minecraft's list. Its switch
+  for all animations is followed (`SodiumExtra`).
+
+All of these are found by name while the game runs. If one has changed, a warning is in the log and only that part is lost.
+
 ## Build
 
 Java 25:

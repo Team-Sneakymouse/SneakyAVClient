@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 
 /** Applies the video module's mixins only where the module is on (see {@link VideoEntrypoint}). */
-public final class VideoMixinPlugin implements IMixinConfigPlugin {
+public class VideoMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         return VideoEntrypoint.supported(VideoEntrypoint.minecraftVersion());

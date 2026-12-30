@@ -1,8 +1,9 @@
 package com.sneakyav.client;
 
+import com.mojang.blaze3d.vertex.PoseStack;
 import com.sneakyav.client.audio.Config;
-import com.sneakyav.client.core.Warn;
 import com.sneakyav.client.core.ClockSync;
+import com.sneakyav.client.core.Warn;
 import com.sneakyav.client.model.ModelLink;
 import com.sneakyav.client.net.Payloads;
 import com.sneakyav.client.relief.sheet.ItemSheet;
@@ -18,14 +19,17 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientConfigurationConnectionEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ServerboundPlayChannelEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.networking.v1.ServerboundPlayChannelEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelExtractionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -140,6 +144,11 @@ public final class SneakyAVClient implements ClientModInitializer {
             video.submit(ctx.submitNodeCollector(), ctx.poseStack(), camera.pos);
             models.submit(ctx.submitNodeCollector(), ctx.poseStack(), camera.pos, camera.cullFrustum);
         });
+    }
+
+    /** What throws shadows with a shader pack: {@code camera} is where the frame is seen from, {@code frustum} what the sun sees. */
+    public static void shadows(SubmitNodeCollector collector, PoseStack stack, Vec3 camera, Frustum frustum) {
+        if (models != null) models.submit(collector, stack, camera, frustum);
     }
 
     /** HELLO, once per session; marked sent only once it really went out (else the next chance tries again). */

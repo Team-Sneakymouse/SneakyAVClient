@@ -105,7 +105,9 @@ final class AudioScreen extends Screen {
         if (RETURN.closed(now instanceof TitleScreen ? null : now, theirs) && (minecraft.player != null || returnTo != null)) {
             minecraft.gui.setScreen(new AudioScreen(returnTo));
             returnTo = null;
-        } else if (left && !theirs && !(now instanceof AudioScreen || now instanceof VoiceScreen || now instanceof KeyBindsScreen || now instanceof ConfirmScreen)) {
+        } else if (now instanceof AudioScreen) {
+            returnTo = null;
+        } else if (left && !theirs && !(now instanceof VoiceScreen || now instanceof KeyBindsScreen || now instanceof ConfirmScreen)) {
             left = false;
             ItemTextures.apply();
         }
