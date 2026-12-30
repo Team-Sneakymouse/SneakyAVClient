@@ -1,0 +1,79 @@
+# Builds the video decoder for every system, then runs the mod's tests with it on each of them.
+# The libraries come out as artifacts; to ship a new one, put it into natives/<platform>/ (natives/README.md).
+name: Natives
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ['natives/**', '.github/workflows/natives.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: natives-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-x64, runner: ubuntu-24.04 }
+          - { platform: macos-arm64, runner: macos-15 }
+          - { platform: macos-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q meson==1.12.1 ninja==1.13.0
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          case ${{ matrix.platform }} in
+            windows-x64) sudo apt-get update -q && sudo apt-get install -qy nasm gcc-mingw-w64-x86-64 ;;
+            macos-x64) brew install -q nasm ;;
+          esac
+      - run: bash natives/build_dav1d.sh ${{ matrix.platform }}
+      - run: shasum -a 256 natives/${{ matrix.platform }}/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: natives/${{ matrix.platform }}/
+          if-no-files-found: error
+
+  test:
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-x64, runner: windows-2025 }
+          - { platform: macos-arm64, runner: macos-15 }
+          - { platform: macos-x64, runner: macos-15-intel }
+          - { platform: linux-x64, runner: ubuntu-22.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: 25 }
+      - if: matrix.platform != 'linux-x64'
+        run: rm -rf natives/${{ matrix.platform }}
+      - if: matrix.platform != 'linux-x64'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: natives/${{ matrix.platform }}
+      - run: bash gradlew test --max-workers=2 --console=plain --continue
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.platform }}
+          path: build/test-results/test/

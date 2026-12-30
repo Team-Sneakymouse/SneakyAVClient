@@ -16,7 +16,7 @@ B=build
 mkdir -p "$B"
 cd "$B"
 [ -f dav1d-$V.tar.xz ] || curl -sSLO https://downloads.videolan.org/pub/videolan/dav1d/$V/dav1d-$V.tar.xz
-echo "$SHA  dav1d-$V.tar.xz" | sha256sum -c - >/dev/null || { echo "tarball hash mismatch (update SHA only after checking the release)" >&2; exit 1; }
+echo "$SHA  dav1d-$V.tar.xz" | shasum -a 256 -c - >/dev/null || { echo "tarball hash mismatch (update SHA only after checking the release)" >&2; exit 1; }
 # the checked tarball, extracted fresh every build: a tree left from before is never trusted. Its folder keeps the
 # release's name: the compiler sees it (relative to the build folder) and it goes into the library's build ID, so the
 # same name and -ffile-prefix-map (for absolute paths) make the library the same bytes wherever it is built
@@ -33,6 +33,7 @@ case $PLAT in  # ARCH: what `file` (or lipo -archs on a Mac) must say about the 
   macos-x64) ARCH=x86_64 ;;
   *) echo "unknown platform $PLAT" >&2; exit 1 ;;
 esac
+export MACOSX_DEPLOYMENT_TARGET=12.0   # or it would only load on the builder's macOS and newer
 rm -rf out-$PLAT
 # Decoder only, release, asm on (the C-only build is 4x slower), LTO, no tools/tests/examples.
 meson setup out-$PLAT $SRC "${CROSS[@]}" -Dc_args="-ffile-prefix-map=$PWD=." --buildtype=release -Denable_asm=true -Denable_tools=false \
@@ -56,6 +57,10 @@ case $PLAT in
   macos-*) GOT="$(lipo -archs $S/$LIB)"; [ "$GOT" = "$ARCH" ] ;;
   *) GOT="$(file -b $S/$LIB)"; [[ "$GOT" == $ARCH* ]] ;;
 esac || { echo "built $LIB is for the wrong architecture: $GOT (want $ARCH for $PLAT); nothing staged" >&2; exit 1; }
+if [ "$PLAT" = windows-x64 ]; then   # nothing a player's Windows doesn't have, such as MinGW's own runtime
+  MORE="$(x86_64-w64-mingw32-objdump -p $S/$LIB | sed -n 's/^.*DLL Name: //p' | grep -viE '^(kernel32|msvcrt|api-ms-win-crt-.*)\.dll$' || true)"
+  [ -z "$MORE" ] || { echo "built $LIB needs $MORE; nothing staged" >&2; exit 1; }
+fi
 mkdir -p ../$PLAT
 mv $S/$LIB ../$PLAT/$LIB
 ls -l ../$PLAT/
