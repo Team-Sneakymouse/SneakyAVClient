@@ -1,6 +1,8 @@
 package com.sneakyav.client.video.decode;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
@@ -40,6 +42,7 @@ class NativesTest {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "no POSIX permissions")
     void aCacheAnOlderVersionLeftOpenIsMadeOwnerOnly(@TempDir Path cache) throws Exception {
         Path out = Natives.extract(new ByteArrayInputStream(LIB), "libdav1d.so.7", SHA, cache);
         var open = java.nio.file.attribute.PosixFilePermissions.fromString("rwxr-xr-x");

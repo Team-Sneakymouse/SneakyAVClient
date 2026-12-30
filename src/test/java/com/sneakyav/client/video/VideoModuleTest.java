@@ -5,7 +5,6 @@ import com.sneakyav.client.video.decode.Natives;
 import com.sneakyav.protocol.VideoMessage;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,6 +15,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VideoModuleTest {
+    /** Kept from run to run rather than a temporary folder: Windows doesn't delete a library that is loaded. */
+    private static final Path cache = Path.of("build", "test-natives").toAbsolutePath();
+
     @Test
     void aScreensBoxHoldsAllFourCorners() {
         // right +4 x, up -4 x: origin and origin+right+up are both at x 10, but the screen spans x 6..14
@@ -29,7 +31,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aPlayWhoseOriginIsRefusedAddsNoScreen(@TempDir Path cache) throws Exception {
+    void aPlayWhoseOriginIsRefusedAddsNoScreen() throws Exception {
         try {
             Natives.dav1d(cache);
         } catch (Natives.Unavailable e) {
@@ -71,7 +73,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aPushScreenRedefinedHoldsNothingUntilTheNewOneWakes(@TempDir Path cache) {
+    void aPushScreenRedefinedHoldsNothingUntilTheNewOneWakes() {
         VideoModule m = module(cache, new ArrayList<>(), "127.0.0.1");
         m.receive(quad(1, 0));
         m.receive(new VideoMessage.Play(1, MANIFEST, VideoMessage.TRANSPORT_PUSH, "", 0, "/v/f/1", "", 0, "", 1));
@@ -86,7 +88,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void playsWhoseHostNameResolvesElsewhereLeaveNoScreens(@TempDir Path cache) throws Exception {
+    void playsWhoseHostNameResolvesElsewhereLeaveNoScreens() throws Exception {
         List<VideoMessage> sent = new ArrayList<>();
         VideoModule m = module(cache, sent, "192.0.2.10"); // connected to an address localhost isn't
         java.util.concurrent.LinkedBlockingQueue<Runnable> client = new java.util.concurrent.LinkedBlockingQueue<>();
@@ -108,7 +110,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aPlayWithAnUnknownTransportIsIgnored(@TempDir Path cache) {
+    void aPlayWithAnUnknownTransportIsIgnored() {
         List<VideoMessage> sent = new ArrayList<>();
         VideoModule m = module(cache, sent, "127.0.0.1");
         m.receive(quad(1, 0));
@@ -138,7 +140,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aPlayRefusedBecauseNoLookupCanBeQueuedLeavesNoScreen(@TempDir Path cache) {
+    void aPlayRefusedBecauseNoLookupCanBeQueuedLeavesNoScreen() {
         List<VideoMessage> sent = new ArrayList<>();
         VideoModule m = module(cache, sent, "127.0.0.1");
         m.originChecks = r -> {
@@ -152,7 +154,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aRefusedOriginEndsTheScreensOldPlaybackWithTheSameReason(@TempDir Path cache) {
+    void aRefusedOriginEndsTheScreensOldPlaybackWithTheSameReason() {
         List<VideoMessage> sent = new ArrayList<>();
         VideoModule m = module(cache, sent, "127.0.0.1");
         m.receive(quad(1, 0));
@@ -175,7 +177,7 @@ class VideoModuleTest {
     static final net.minecraft.world.phys.Vec3 FAR = new net.minecraft.world.phys.Vec3(10_000, 0, 0);
 
     @Test
-    void anAwakeHttpScreenFallingBackToPushKeepsTheChunksBeforeTheNextFrame(@TempDir Path cache) {
+    void anAwakeHttpScreenFallingBackToPushKeepsTheChunksBeforeTheNextFrame() {
         VideoModule m = module(cache, new ArrayList<>(), "127.0.0.1");
         m.receive(quad(1, 0));
         m.receive(new VideoMessage.Play(1, MANIFEST, VideoMessage.TRANSPORT_HTTP, "", 25880, "/v/f/1", "tok", 0, "", 1));
@@ -196,7 +198,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aVisiblePushScreenMovedALittleKeepsWhatItHasAndTakesMore(@TempDir Path cache) {
+    void aVisiblePushScreenMovedALittleKeepsWhatItHasAndTakesMore() {
         VideoModule m = module(cache, new ArrayList<>(), "127.0.0.1");
         fillVideoMemory(m); // no GPU here: the screen stays visible but can't wake, which push doesn't care about
         m.receive(quad(1, 0));
@@ -217,7 +219,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void httpScreensSendNoWant(@TempDir Path cache) {
+    void httpScreensSendNoWant() {
         List<VideoMessage> sent = new ArrayList<>();
         VideoModule m = module(cache, sent, "127.0.0.1");
         m.receive(quad(1, 0));
@@ -230,7 +232,7 @@ class VideoModuleTest {
     }
 
     @Test
-    void aReplacementWaitingForTheOldPlayersMemoryKeepsItsPushedSegments(@TempDir Path cache) {
+    void aReplacementWaitingForTheOldPlayersMemoryKeepsItsPushedSegments() {
         VideoModule m = module(cache, new ArrayList<>(), "127.0.0.1");
         m.receive(quad(1, 0));
         m.receive(new VideoMessage.Play(1, MANIFEST, VideoMessage.TRANSPORT_HTTP, "", 25880, "/v/f/1", "tok", 0, "", 1));

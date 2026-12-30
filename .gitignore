@@ -45,3 +45,8 @@ logs/
 
 # dav1d build folder
 /natives/build/
+
+# Fetched for a release build (natives/fetch.sh)
+/natives/windows-*/
+/natives/macos-*/
+/natives/linux-arm64/

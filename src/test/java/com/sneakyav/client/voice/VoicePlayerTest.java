@@ -235,16 +235,17 @@ class VoicePlayerTest {
     void aSoundWaitsUntilItsKnownWhatItIsAndThenPlaysWhole() throws Exception {
         volume = VoicePlayer.Surroundings.UNKNOWN;
         player.session(1);
-        player.heard(1, hum(7, 6));
+        player.heard(1, hum(8, 6));
         Thread.sleep(100);
         assertEquals(0, voices.getFirst().blocks);
         assertTrue(heard.isEmpty());
         volume = 1;
-        await(() -> voices.getFirst().blocks == 6);
+        // all 6, and then what is made up while more might come
+        await(() -> voices.getFirst().blocks == 6 + JitterBuffer.MOST_CONCEALED);
         assertEquals(1, voices.getFirst().gain);
-        assertTrue(heard.contains(7));
+        assertTrue(heard.contains(8));
         volume = VoicePlayer.Surroundings.UNKNOWN;
-        player.heard(1, hum(8, 6));
+        player.heard(1, hum(7, 6));
         await(() -> voices.size() == 2 && voices.get(1).blocks > 0);
         assertEquals(0, voices.get(1).gain, "nobody ever said what it is");
     }

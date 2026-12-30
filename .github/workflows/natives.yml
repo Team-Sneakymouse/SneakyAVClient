@@ -1,11 +1,11 @@
 # Builds the video decoder for every system, then runs the mod's tests with it on each of them.
-# The libraries come out as artifacts; to ship a new one, put it into natives/<platform>/ (natives/README.md).
+# The libraries come out as artifacts; natives/fetch.sh gets them for a release build (natives/README.md).
 name: Natives
 
 on:
   workflow_dispatch:
   push:
-    paths: ['natives/**', '.github/workflows/natives.yml']
+    paths: ['natives/**', '.github/workflows/natives.yml', 'src/**/video/decode/**']
 
 permissions:
   contents: read

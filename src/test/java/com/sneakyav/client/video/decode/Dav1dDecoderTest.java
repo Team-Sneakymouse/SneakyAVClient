@@ -4,7 +4,6 @@ import com.sneakyav.client.video.media.FrameStream;
 import com.sneakyav.client.video.media.IvfReader;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
 import java.io.InputStream;
 import java.nio.file.Path;
@@ -18,8 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Decodes a small synthetic clip (ffmpeg testsrc2, 160 x 90, 30 frames) with the dav1d bundled for this platform. */
 class Dav1dDecoderTest {
+    /** Kept from run to run rather than a temporary folder: Windows doesn't delete a library that is loaded. */
+    private static final Path cache = Path.of("build", "test-natives").toAbsolutePath();
+
     @Test
-    void decodesTheBundledFixtureThroughTheBundledLibrary(@TempDir Path cache) throws Exception {
+    void decodesTheBundledFixtureThroughTheBundledLibrary() throws Exception {
         Path lib;
         try {
             lib = Natives.dav1d(cache);
@@ -53,7 +55,7 @@ class Dav1dDecoderTest {
     }
 
     @Test
-    void aFrameLargerThanTheScreensLimitIsRefusedByDav1dItself(@TempDir Path cache) throws Exception {
+    void aFrameLargerThanTheScreensLimitIsRefusedByDav1dItself() throws Exception {
         Path lib;
         try {
             lib = Natives.dav1d(cache);
@@ -76,7 +78,7 @@ class Dav1dDecoderTest {
     }
 
     @Test
-    void picturesComeFromOurAllocatorWithinTheBudgetOnePerUnitOnTheCallingThread(@TempDir Path cache) throws Exception {
+    void picturesComeFromOurAllocatorWithinTheBudgetOnePerUnitOnTheCallingThread() throws Exception {
         Path lib;
         try {
             lib = Natives.dav1d(cache);
@@ -134,7 +136,7 @@ class Dav1dDecoderTest {
     }
 
     @Test
-    void aSegmentIsAdmittedFromItsSequenceHeader(@TempDir Path cache) throws Exception {
+    void aSegmentIsAdmittedFromItsSequenceHeader() throws Exception {
         Path lib;
         try {
             lib = Natives.dav1d(cache);

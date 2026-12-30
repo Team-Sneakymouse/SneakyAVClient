@@ -90,7 +90,7 @@ class MusicFoldersTest {
                 Config.editFolders(list, lines -> MusicFolders.with(lines, Path.of("/music/c"))));
         Config.editFolders(list, lines -> MusicFolders.with(lines, Path.of("/music/b")));
         Config.editFolders(list, lines -> MusicFolders.without(lines, Path.of("/music/a b")));
-        assertEquals(List.of("# my songs", "", "/music/b", "/music/c"), Files.readAllLines(list));
+        assertEquals(List.of("# my songs", "", "/music/b", Path.of("/music/c").toString()), Files.readAllLines(list));
     }
 
     @Test

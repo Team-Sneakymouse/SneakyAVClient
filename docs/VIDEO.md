@@ -11,8 +11,8 @@ The jar runs on Minecraft 26.2 to 26.4, but video is written for 26.4 only. `Vid
 nothing elsewhere, and `VideoMixinPlugin` keeps its mixin (`sneakyavclient.video.mixins.json`) from applying. Both
 check the game's version through Fabric Loader and use nothing else of the module (`VideoEntrypointTest`), so none of
 its 26.4 code loads on an older game. The log says which: `SneakyAV video: on` or `off`. The mod bundles dav1d for
-linux-x64 only; without a library for the player's system the module doesn't offer video (see
-[natives/README.md](../natives/README.md)).
+linux-x64 from git, and for Windows and macOS after `natives/fetch.sh`; without a library for the player's system the
+module doesn't offer video (see [natives/README.md](../natives/README.md)).
 
 ## Build and test
 

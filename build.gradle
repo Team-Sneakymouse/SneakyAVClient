@@ -49,7 +49,7 @@ if (project.minecraft_version.startsWith('26.2')) {
 
 // Native decoders: natives/<platform>/<file> go into the jar under /natives/<platform>/, listed with their SHA-256
 // in /natives/natives.properties, which Natives.java checks before loading. Only linux-x64 is in git; the others are
-// built with natives/build_dav1d.sh (see natives/README.md) and dropped into their folder before a release build.
+// built on GitHub and fetched with natives/fetch.sh before a release build (see natives/README.md).
 def nativesDir = file('natives')
 def nativesOut = layout.buildDirectory.dir('natives-res')
 tasks.register('stageNatives') {
@@ -68,6 +68,8 @@ tasks.register('stageNatives') {
 		}
 		new File(out, 'natives').mkdirs()
 		new File(out, 'natives/natives.properties').text = index.toString()
+		def missing = ['linux-x64', 'windows-x64', 'macos-arm64', 'macos-x64'].findAll { !index.contains("${it}.dav1d=") }
+		if (missing) logger.warn("No video on ${missing.join(', ')} with this jar: run natives/fetch.sh before a release build")
 	}
 }
 sourceSets.main.resources.srcDir(nativesOut)

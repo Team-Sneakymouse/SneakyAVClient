@@ -69,6 +69,7 @@ class PlaybackTest {
         Playback.send = AudioModule::sendOn;
         Playback.afterClaim = () -> { };
         Playback.beforeDecode = () -> { };
+        Config.karaokeLatencyMs = 160;
         client.shutdownNow();
         AudioModule.cache.close();
     }
@@ -326,6 +327,7 @@ class PlaybackTest {
 
     @Test
     void aStopWhileAFailureIsClaimedWaitsAndThenHoldsItsFailedBack() throws Exception {
+        java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch claimed = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
         Playback.afterClaim = () -> {
@@ -340,6 +342,14 @@ class PlaybackTest {
         // a karaoke track that isn't here: the timer claims its failure, and stalls there
         Playback.start(9L, "ab".repeat(32), now, 0L, 1f, true, "connection", now - Playback.PREPARE_NANOS + SECOND / 5);
         Thread stopper = new Thread(() -> Playback.stop(9L));
+        // in the game a STOP runs on the client thread, so no report goes out before it is done
+        client.execute(() -> {
+            try {
+                stopped.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
         try {
             assertTrue(claimed.await(2, java.util.concurrent.TimeUnit.SECONDS));
             stopper.start();
@@ -350,6 +360,8 @@ class PlaybackTest {
             release.countDown();
         }
         stopper.join(2_000);
+        assertFalse(stopper.isAlive());
+        stopped.countDown();
         assertTrue(until(() -> Playback.active() == 0 && Playback.reporting() == 0, 2 * SECOND));
         Thread.sleep(100);
         assertEquals(List.of(), sent, "the STOP found it: no FAILED");
@@ -454,13 +466,14 @@ class PlaybackTest {
             }
         });
         sent.clear();
+        Config.karaokeLatencyMs = 2_000; // put back after each test
         long again = System.nanoTime();
         Playback.start(10L, hash, again, 0L, 1f, true, "connection", again);
         long inTail2 = again + SECOND / 2 + 120_000_000L;
         assertTrue(until(() -> System.nanoTime() - inTail2 >= 0, 2 * SECOND));
         assertNotNull(Playback.karaoke(), "in the tail");
         off.set(true);
-        assertTrue(until(() -> Playback.karaoke() == null, 40_000_000L), "voice chat going ends it within a frame or so");
+        assertTrue(until(() -> Playback.karaoke() == null, SECOND / 2), "voice chat going ends it long before its 2 s are over");
         assertTrue(until(() -> Playback.active() == 0, SECOND));
         assertEquals(List.of("STARTED 10"), sent, "the track had ended: nothing to say");
     }

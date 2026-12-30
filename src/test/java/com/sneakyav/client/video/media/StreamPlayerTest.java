@@ -211,16 +211,25 @@ class StreamPlayerTest {
         Schedule schedule = new Schedule(0, 60, 1, 180, 3, false, false);
         AtomicLong clock = new AtomicLong(schedule.dueNanos(0));
         MemorySource frames = new MemorySource(180);
+        java.util.concurrent.CountDownLatch seen = new java.util.concurrent.CountDownLatch(1); // all of segment 0
         SegmentSource slow = (rendition, index, fileIndex) -> {
-            if (index == 1) clock.set(schedule.dueNanos(180) + 350_000_000L); // from segment 1's start, whenever it opens
+            if (index == 1) {
+                try {
+                    seen.await(); // it opens a little before its start: the clock mustn't jump past frames still to be taken
+                } catch (InterruptedException e) {
+                    throw new java.io.InterruptedIOException();
+                }
+                clock.set(schedule.dueNanos(180) + 350_000_000L); // from segment 1's start, whenever it opens
+            }
             return frames.open(rendition, index, fileIndex);
         };
         try (StreamPlayer p = new StreamPlayer(schedule, slow, clock::get, () -> true, new Semaphore(1), () -> "r", FakeDecoder::new,
                 () -> { }, 2, 15, "slow-next")) {
             for (int f = 0; f < 180; f++) { // segment 0 frame by frame, the clock following
                 p.release(await(p, f));
-                clock.accumulateAndGet(schedule.dueNanos(f + 1), Math::max); // never back past the open's 350 ms
+                clock.set(schedule.dueNanos(f + 1));
             }
+            seen.countDown();
             p.release(await(p, 201)); // segment 1, caught up to where the clock is after its open
             assertEquals(List.of(0L, 1L), frames.opened.stream().map(o -> o[0]).toList(), "segment 1 kept, opened once");
             assertEquals(1, p.seeks.get(), "the first join only");

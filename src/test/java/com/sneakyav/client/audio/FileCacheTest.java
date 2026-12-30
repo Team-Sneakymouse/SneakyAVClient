@@ -1,6 +1,8 @@
 package com.sneakyav.client.audio;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
@@ -561,6 +563,7 @@ class FileCacheTest {
     }
 
     @Test
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = "a folder with an open file in it can't be moved there")
     void nothingIsDeletedThroughACacheFolderThatBecameALink(@TempDir Path dir) throws Exception {
         Path folder = dir.resolve("cache");
         FileCache cache = cache(folder);
