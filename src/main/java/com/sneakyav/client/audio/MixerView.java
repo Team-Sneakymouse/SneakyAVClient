@@ -54,8 +54,10 @@ final class MixerView {
 
     // Kept for the session, like Simple Voice Chat's own screen does
     private static final Set<String> COLLAPSED = new HashSet<>();
-    /** "Heard now": only the players and sounds there is sound from. */
-    static boolean heardOnly;
+    /** "Heard now" on the Players tab: only the players there is sound from. */
+    private static boolean heardOnly;
+    /** "All sounds" on the Server sounds tab: every slider, not only the ones there is sound from. */
+    private static boolean allSounds;
 
     private final Minecraft minecraft = Minecraft.getInstance();
     private final Font font = minecraft.font;
@@ -93,13 +95,30 @@ final class MixerView {
         filter = text;
     }
 
-    /** Whether "Heard now" can work on this tab: without voice chat's levels it would only hide. */
+    /** Whether a tab lists only what there is sound from. Server sounds does until "All sounds" is on. */
+    private static boolean heardOnly(boolean players) {
+        return players ? heardOnly : !allSounds;
+    }
+
+    /** The button beside a tab's search box. */
+    static void toggle(boolean players) {
+        if (players) heardOnly = !heardOnly;
+        else allSounds = !allSounds;
+    }
+
+    /** What that button says; {@code works} is {@link #canFilter}: without it a tab lists everything. */
+    static String toggleLabel(boolean players, boolean works) {
+        boolean only = works && heardOnly(players);
+        return players ? "Heard now: " + (only ? "on" : "off") : "All sounds: " + (only ? "off" : "on");
+    }
+
+    /** Whether a tab can list only what there is sound from: without voice chat's levels it would only hide. */
     static boolean canFilter(PlayerVolumes people, SoundVolumes voice) {
         return people != null ? people.playerLevels() : voice.categoryLevels();
     }
 
     private boolean only() {
-        return heardOnly && canFilter(people, voice);
+        return heardOnly(players) && canFilter(people, voice);
     }
 
     /** The server's character name, or the tab list's while it has sent none. */
@@ -301,8 +320,10 @@ final class MixerView {
     }
 
     private Component empty() {
-        if (!filter.isBlank()) return Component.literal("Nothing matches");
-        if (only()) return Component.literal("Nothing here is playing right now");
+        boolean more = only() && !players;
+        if (!filter.isBlank()) return Component.literal(more ? "Nothing playing matches. Try All sounds" : "Nothing matches");
+        if (more) return Component.literal("Nothing is playing. All sounds lists every slider");
+        if (only()) return Component.literal("Nobody is talking right now");
         return Component.literal(players ? "Nobody else is here" : "No sounds heard yet");
     }
 

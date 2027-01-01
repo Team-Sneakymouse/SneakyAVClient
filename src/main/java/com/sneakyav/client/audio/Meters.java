@@ -9,8 +9,9 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * What is being heard from each row of the volume tabs, for its meter and for "Heard now". Sources report a peak with
- * the time it reaches the ear; the meter rises to it at once and falls at a steady rate, in dB so quiet sounds show.
+ * What is being heard from each row of the volume tabs, for its meter and for listing only what is heard now. Sources
+ * report a peak with the time it reaches the ear; the meter rises to it at once and falls at a steady rate, in dB so
+ * quiet sounds show.
  * {@link #add} takes no lock and may be called from any thread; everything else is the client thread's. No Minecraft
  * classes here, so it can be tested alone.
  */

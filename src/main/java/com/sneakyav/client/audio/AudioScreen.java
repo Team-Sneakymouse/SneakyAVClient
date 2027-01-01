@@ -381,15 +381,16 @@ final class AudioScreen extends Screen {
         int panel = Math.min(width - 20, MixerView.WIDEST);
         int toggle = 86;
         search = new EditBox(font, (width - panel) / 2, 30, panel - toggle - 4, 18, Component.literal("Search"));
-        Button heard = Button.builder(Component.literal(heardLabel()), b -> {
-            MixerView.heardOnly = !MixerView.heardOnly;
-            b.setMessage(Component.literal(heardLabel()));
+        Button heard = Button.builder(Component.empty(), b -> {
+            MixerView.toggle(players);
+            b.setMessage(Component.literal(MixerView.toggleLabel(players, true)));
         }).bounds((width + panel) / 2 - toggle, 29, toggle, 20).tooltip(Tooltip.create(Component.literal(
-                "List only what there is sound from"))).build();
+                players ? "List only the players there is sound from"
+                        : "List every sound, not only what is playing now"))).build();
         addRenderableWidget(heard);
         refresh.add(() -> {
             heard.active = MixerView.canFilter(players ? people : null, sounds);
-            heard.setMessage(Component.literal(heard.active ? heardLabel() : "Heard now: off"));
+            heard.setMessage(Component.literal(MixerView.toggleLabel(players, heard.active)));
         });
         search.setHint(Component.literal("Search").withStyle(style -> style.withColor(DIM)));
         search.setMaxLength(32);
@@ -404,10 +405,6 @@ final class AudioScreen extends Screen {
             view.render(graphics, (int) minecraft.mouseHandler.getScaledXPos(minecraft.getWindow()),
                     (int) minecraft.mouseHandler.getScaledYPos(minecraft.getWindow()));
         }));
-    }
-
-    private static String heardLabel() {
-        return "Heard now: " + (MixerView.heardOnly ? "on" : "off");
     }
 
     private void middle(String text) {
